@@ -20,7 +20,10 @@ is notified; this module hands the targets to Knock and reads the inbox back.
   * A trigger is an Oban job (`<%= inspect(@prefix) %>.Notifications.Workers.TriggerKnock`), not
     a synchronous write.
   * The inbox and the badge are not live: there is no `{:notification_created, _}`, and
-    pages read Knock when they mount, one request each.
+    pages read Knock when they mount. A LiveView mounts twice (the HTTP render, then the
+    connected one), so every signed-in page makes the unread-count request twice, and the
+    inbox and the settings page repeat their own reads. There is no circuit breaker: a slow
+    Knock delays each of those requests by up to its 5 s timeout before the fallback below.
   * `mark_all_read/1` is asynchronous at Knock.
   * When Knock cannot be reached the inbox is empty, the count 0 and the settings all
     on, with a log warning.

@@ -311,7 +311,8 @@ Ash packages the other stacks use, then adds:
   the feed, read state, preferences and each organization's Slack channel data
   through Knock's API; `KNOCK_API_KEY`, `KNOCK_FEED_CHANNEL_ID`,
   `KNOCK_SLACK_CHANNEL_ID`; its moduledoc lists the workflows to create, and what
-  differs: the inbox is not live, and reads degrade to empty when Knock is down). Another channel
+  differs: the inbox is not live, every page reads Knock on both renders of a LiveView mount, and reads
+  degrade to empty when Knock is down). Another channel
   is a `deliver/3` clause in the local adapter and, when it leaves the application, a
   worker like `Workers.SendSlack`. A project generated before Slack gets it with
   `mix tinderbox.gen.slack` (it needs `<App>.Vault`, so `mix tinderbox.gen.mfa`
