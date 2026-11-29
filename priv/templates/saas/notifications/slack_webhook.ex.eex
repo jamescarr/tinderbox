@@ -1,0 +1,74 @@
+@moduledoc """
+An organization's Slack incoming webhook. The URL is a credential: it is stored
+encrypted by AshCloak with `<%= inspect(@vault) %>`, and only
+`<%= inspect(@prefix) %>.Notifications.Adapters.Local` and its worker touch it.
+
+`last_error` is why Slack last refused a message (a removed webhook, an archived
+channel); it is `nil` while the webhook works. One webhook per organization.
+"""
+
+use Ash.Resource,
+  otp_app: <%= inspect(@app) %>,
+  domain: <%= inspect(@prefix) %>.Notifications,
+  data_layer: AshPostgres.DataLayer,
+  authorizers: [Ash.Policy.Authorizer],
+  extensions: [AshCloak]
+
+postgres do
+  table "notification_slack_webhooks"
+  repo <%= inspect(@repo) %>
+
+  references do
+    reference :organization, on_delete: :delete
+  end
+end
+
+# The URL is stored as `encrypted_url`; `url` is a calculation that has to be loaded on purpose.
+cloak do
+  vault <%= inspect(@vault) %>
+  attributes [:url]
+  decrypt_by_default []
+end
+
+actions do
+  defaults [:read, :destroy]
+
+  create :connect do
+    accept [:organization_id, :url]
+  end
+
+  update :reconnect do
+    accept [:url, :last_error]
+    require_atomic? false
+  end
+
+  update :record_error do
+    accept [:last_error]
+  end
+end
+
+# Only the local adapter touches webhooks, with `authorize?: false`, after
+# <%= inspect(@prefix) %>.Notifications has decided who may: nobody reads a URL through the actions.
+policies do
+  policy always() do
+    forbid_if always()
+  end
+end
+
+attributes do
+  uuid_primary_key :id
+
+  attribute :url, :string, allow_nil?: false, sensitive?: true
+  # Why Slack last refused a message; nil while the webhook works.
+  attribute :last_error, :string
+
+  timestamps()
+end
+
+relationships do
+  belongs_to :organization, <%= inspect(@accounts) %>.Organization, allow_nil?: false, public?: true
+end
+
+identities do
+  identity :unique_organization, [:organization_id]
+end

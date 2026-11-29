@@ -181,6 +181,50 @@ defmodule Tinderbox.Gen do
     end
   end
 
+  @doc """
+  Whether two sources are the same code whatever their formatting: compared as ASTs
+  without metadata, ignoring whitespace inside `~H` templates (a project's formatter
+  rewrites both). Comments do not count. Source that does not parse is never the same.
+  """
+  @spec same_code?(String.t(), String.t()) :: boolean()
+  def same_code?(left, right) do
+    with {:ok, left} <- Code.string_to_quoted(left),
+         {:ok, right} <- Code.string_to_quoted(right) do
+      bare(left) == bare(right)
+    else
+      _unparsable -> false
+    end
+  end
+
+  defp bare(ast) do
+    Macro.prewalk(ast, fn
+      {:sigil_H, _meta, [{:<<>>, _string_meta, [template]}, modifiers]}
+      when is_binary(template) ->
+        {:sigil_H, [], [{:<<>>, [], [String.replace(template, ~r/\s+/, "")]}, modifiers]}
+
+      {form, _meta, args} ->
+        {form, [], args}
+
+      other ->
+        other
+    end)
+  end
+
+  @doc """
+  Whether `module` is still `body` (a module body, as a template renders it), compared
+  with `same_code?/2`; `:missing` when the project has no such module.
+  """
+  @spec unchanged?(Igniter.t(), module(), String.t()) :: {Igniter.t(), boolean() | :missing}
+  def unchanged?(igniter, module, body) do
+    case Igniter.Project.Module.find_module(igniter, module) do
+      {:ok, {igniter, source, _zipper}} ->
+        {igniter, same_code?(Rewrite.Source.get(source, :content), module_source(module, body))}
+
+      {:error, igniter} ->
+        {igniter, :missing}
+    end
+  end
+
   # Templates are module bodies; this wraps one for a whole-file write.
   defp module_source(module, body) do
     "defmodule #{inspect(module)} do\n#{body}\nend\n"

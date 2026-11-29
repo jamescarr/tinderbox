@@ -1,0 +1,188 @@
+defmodule <%= inspect(@notifications) %>Test do
+  use <%= inspect(@prefix) %>.DataCase, async: false
+  use Oban.Testing, repo: <%= inspect(@repo) %>
+
+  import <%= inspect(@prefix) %>.Fixtures
+
+  alias <%= inspect(@endpoint) %>
+  alias <%= inspect(@notifications) %>
+  alias <%= inspect(@notifications) %>.Workers.SendEmail
+  alias <%= inspect(@notifications) %>.Workers.SendSlack
+  alias <%= inspect(@repo) %>
+
+  @url "https://hooks.slack.com/services/T000/B000/XXXX"
+
+  setup do
+    owner = user_fixture()
+    organization = organization_fixture(owner)
+
+    args = %{
+      "organization_id" => organization.id,
+      "key" => "payment.failed",
+      "title" => "A <b> & c",
+      "body" => "B",
+      "url" => "/billing"
+    }
+
+    %{owner: owner, organization: organization, args: args}
+  end
+
+  test "a user gets it in the app and by email, the actor nothing", %{owner: owner} do
+    other = user_fixture()
+
+    :ok =
+      Notifications.trigger("member.joined", %{
+        recipients: [owner, other],
+        actor: other,
+        data: %{title: "T", body: "B", url: "/x"}
+      })
+
+    assert [%{title: "T"}] = Notifications.feed(owner)
+    assert_enqueued worker: SendEmail, args: %{"to" => to_string(owner.email)}
+    assert Notifications.feed(other) == []
+  end
+
+  test "an organization without Slack gets no job", %{organization: organization} do
+    :ok =
+      Notifications.trigger("payment.failed", %{
+        recipients: [organization],
+        data: %{title: "T"}
+      })
+
+    refute_enqueued worker: SendSlack
+  end
+
+  test "connecting posts a confirmation and keeps the URL encrypted", %{
+    owner: owner,
+    organization: organization
+  } do
+    slack()
+
+    assert :ok = Notifications.connect_slack(owner, organization, @url)
+
+    assert_received {:slack, "/services/T000/B000/XXXX", %{"text" => text}}
+    assert text =~ organization.name
+    assert Notifications.slack_connection(organization) == %{last_error: nil}
+
+    assert %{rows: [[encrypted]]} =
+             Repo.query!("select encrypted_url from notification_slack_webhooks")
+
+    refute encrypted =~ "hooks.slack.com"
+  end
+
+  test "connecting again replaces the webhook", %{owner: owner, organization: organization} do
+    connect(owner, organization)
+
+    assert :ok = Notifications.connect_slack(owner, organization, @url <> "2")
+    assert %{rows: [[1]]} = Repo.query!("select count(*) from notification_slack_webhooks")
+  end
+
+  test "only owners and admins connect", %{organization: organization} do
+    member = user_fixture()
+    membership_fixture(organization, member, :member)
+    slack()
+
+    assert {:error, message} = Notifications.connect_slack(member, organization, @url)
+    assert message =~ "owners and admins"
+    refute_received {:slack, _, _}
+    assert Notifications.slack_connection(organization) == nil
+  end
+
+  test "a URL that is not a Slack webhook is refused before anything is posted", %{
+    owner: owner,
+    organization: organization
+  } do
+    slack()
+
+    assert {:error, message} =
+             Notifications.connect_slack(
+               owner,
+               organization,
+               "https://hooks.slack.com@example.com/services/x"
+             )
+
+    assert message =~ "not a Slack incoming-webhook URL"
+    refute_received {:slack, _, _}
+  end
+
+  test "Slack refusing the webhook refuses the connection", %{
+    owner: owner,
+    organization: organization
+  } do
+    slack(404, "no_service")
+
+    assert {:error, message} = Notifications.connect_slack(owner, organization, @url)
+    assert message =~ "404 no_service"
+    assert Notifications.slack_connection(organization) == nil
+  end
+
+  test "what the organization is notified of is posted to its channel", %{
+    owner: owner,
+    organization: organization,
+    args: args
+  } do
+    connect(owner, organization)
+
+    :ok =
+      Notifications.trigger("payment.failed", %{
+        recipients: [organization, owner],
+        data: %{title: "T"}
+      })
+
+    assert_enqueued worker: SendSlack,
+                    args: %{"organization_id" => organization.id, "title" => "T"}
+
+    assert :ok = perform_job(SendSlack, args)
+    assert_received {:slack, _, %{"text" => text}}
+    assert text == "*A &lt;b&gt; &amp; c*\nB\n<#{Endpoint.url()}/billing|Open>"
+  end
+
+  test "a webhook Slack removed cancels the job and shows on the connection", %{
+    owner: owner,
+    organization: organization,
+    args: args
+  } do
+    connect(owner, organization)
+
+    slack(404, "no_service")
+    assert {:cancel, _reason} = perform_job(SendSlack, args)
+    assert %{last_error: error} = Notifications.slack_connection(organization)
+    assert error =~ "no_service"
+
+    slack()
+    assert :ok = perform_job(SendSlack, args)
+    assert Notifications.slack_connection(organization) == %{last_error: nil}
+  end
+
+  test "Slack being down is retried", %{owner: owner, organization: organization, args: args} do
+    connect(owner, organization)
+
+    slack(503, "")
+    assert {:error, _reason} = perform_job(SendSlack, args)
+    assert Notifications.slack_connection(organization) == %{last_error: nil}
+  end
+
+  test "disconnecting stops the posts", %{owner: owner, organization: organization, args: args} do
+    connect(owner, organization)
+
+    assert :ok = Notifications.disconnect_slack(owner, organization)
+    assert Notifications.slack_connection(organization) == nil
+    assert {:cancel, _reason} = perform_job(SendSlack, args)
+  end
+
+  # Slack as the tests see it: answers `status` and `body`, and tells the test what it was sent.
+  defp slack(status \\ 200, body \\ "ok") do
+    test = self()
+
+    Req.Test.stub(Notifications, fn conn ->
+      send(test, {:slack, conn.request_path, conn.body_params})
+      Plug.Conn.send_resp(conn, status, body)
+    end)
+  end
+
+  defp connect(owner, organization) do
+    slack()
+    :ok = Notifications.connect_slack(owner, organization, @url)
+    assert_received {:slack, _, _}
+  end
+end

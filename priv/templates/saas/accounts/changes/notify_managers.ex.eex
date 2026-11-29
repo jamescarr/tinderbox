@@ -1,5 +1,6 @@
 @moduledoc """
-Tells the organization's owners and admins about what the action did:
+Tells the organization's owners and admins about what the action did, and the
+organization's Slack channel, when it connected one:
 
     change {<%= inspect(@accounts) %>.Changes.NotifyManagers, key: "thing.created", data: {MyApp.Things.Text, :notification}}
 
@@ -55,7 +56,9 @@ end
 
 defp notify(key, {module, fun}, record, actor) do
   params = %{
-    recipients: Accounts.managers(record.organization_id),
+    recipients: [
+      %{organization_id: record.organization_id} | Accounts.managers(record.organization_id)
+    ],
     actor: actor,
     data: apply(module, fun, [key, record])
   }

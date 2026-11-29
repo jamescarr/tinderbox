@@ -117,6 +117,13 @@ defmodule Tinderbox.Env do
          {"MAILPIT_UI_PORT", "8025"},
          {"MAIL_FROM", "noreply@#{app_dash}.local"}
        ]},
+      {"Notifications: NOTIFICATIONS_ADAPTER is local (this app: inbox, email, Slack webhooks) or knock (https://knock.app, with the KNOCK_* values of its dashboard; replace in .mise.local.toml)",
+       [
+         {"NOTIFICATIONS_ADAPTER", "local"},
+         {"KNOCK_API_KEY", "replace_me"},
+         {"KNOCK_FEED_CHANNEL_ID", "replace_me"},
+         {"KNOCK_SLACK_CHANNEL_ID", "replace_me"}
+       ]},
       {"Stripe test mode: replace in .mise.local.toml, never commit real keys",
        [
          {"STRIPE_SECRET_KEY", "sk_test_replace_me"},

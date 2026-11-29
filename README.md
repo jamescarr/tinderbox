@@ -15,8 +15,8 @@ dev-loop tasks.
    Brokers: `sqs`, `pubsub`, `rabbitmq`, `kafka`, `nats`.
 3. **SaaS stack** — a Phoenix LiveView application with password and SSO sign-in,
    two-factor authentication (TOTP, or the SSO provider's MFA),
-   organizations with memberships and invitations, notifications (in-app inbox and
-   email), Stripe subscriptions, an admin area, a JSON:API with OpenAPI docs and
+   organizations with memberships and invitations, notifications (in-app inbox, email and
+   a Slack channel per organization, replaceable by Knock), Stripe subscriptions, an admin area, a JSON:API with OpenAPI docs and
    OAuth2 client-credentials connections for machines, JetStream domain events,
    feature flags, health, metrics and tracing, a release
    `Dockerfile` and a CI workflow — every page built on the themepack UI kit. On top
@@ -297,8 +297,27 @@ Ash packages the other stacks use, then adds:
   `member.joined`, `subscription.updated`, `payment.failed`), an in-app inbox at
   `/inbox` that updates live and a per-user email toggle at
   `/settings/notifications`. Email goes through an Oban job and Swoosh (SMTP to
-  Mailpit locally, `SMTP_*` in production). `<App>.Notifications.Adapter` is the
-  seam for another channel.
+  Mailpit locally, `SMTP_*` in production). An organization's owners and admins
+  paste a Slack incoming-webhook URL on the same page, and what the organization is
+  notified of (`trigger/3` takes an organization, or `%{organization_id: id}`, as a
+  recipient) is posted to that channel: the facade checks the role, the URL (only
+  `https://hooks.slack.com`) and a confirmation post before anything is stored, the
+  URL is encrypted at rest (AshCloak, `<App>.Vault`) and never travels in a job, and
+  a refusal from Slack shows on the connection. Slack has no per-key muting;
+  disconnecting is the off switch. `<App>.Notifications.Recipients` resolves who is
+  notified, so every adapter notifies the same people; `<App>.Notifications.Adapter`
+  is the contract of the backend. `NOTIFICATIONS_ADAPTER=knock` replaces
+  `Adapters.Local` with `Adapters.Knock` (https://knock.app: triggers as Oban jobs,
+  the feed, read state, preferences and each organization's Slack channel data
+  through Knock's API; `KNOCK_API_KEY`, `KNOCK_FEED_CHANNEL_ID`,
+  `KNOCK_SLACK_CHANNEL_ID`; its moduledoc lists the workflows to create, and what
+  differs: the inbox is not live, and reads degrade to empty when Knock is down). Another channel
+  is a `deliver/3` clause in the local adapter and, when it leaves the application, a
+  worker like `Workers.SendSlack`. A project generated before Slack gets it with
+  `mix tinderbox.gen.slack` (it needs `<App>.Vault`, so `mix tinderbox.gen.mfa`
+  first when there is none; it replaces `Notifications`, its `Adapter` and
+  `Adapters.Local` together and refuses when any was edited, unless `--force`; an edited
+  settings page is left alone with a warning).
 * **Billing** — `<App>.Billing` with `stripity_stripe`. Two plans from
   `STRIPE_PRICE_STARTER` and `STRIPE_PRICE_PRO`; `/billing` starts a Checkout
   session for an organization without a subscription and opens the Billing Portal
@@ -438,7 +457,8 @@ In production (the release image) the application refuses to start without
 `runtime.exs` raises when it is missing) and `CLOAK_KEY` (`openssl rand -base64 32`;
 encrypts the two-factor secrets, so keep it). Also set `PHX_HOST`, `PHX_SERVER=true`, the
 `NATS_*`, `SMTP_*`, `STRIPE_*`, `SSO_*`, `MFA_*`, `OAUTH_*` (and `HYDRA_*` or `AUTH0_*`),
-`PLAID_*` (with `--plaid`; the keys are required) and `ADMIN_EMAILS` values of
+`PLAID_*` (with `--plaid`; the keys are required), `NOTIFICATIONS_ADAPTER` (`local`, or
+`knock` with the three `KNOCK_*` values, which are then required) and `ADMIN_EMAILS` values of
 `.mise.toml`.
 Run migrations with the release's `bin/migrate`. With `SMTP_USERNAME` (and
 `SMTP_PASSWORD`) set, mail is authenticated and upgraded with verified STARTTLS;
@@ -813,6 +833,30 @@ Beyond that, generated projects were run end to end against the emulators:
   Infected and its object was deleted. `mix tinderbox.gen.integrations` on a reset
   scaffold added both blocks in one migration and its 118 tests passed. Details:
   `docs/feedback/itemizer.md`.
+* **saas Slack notifications and the Knock adapter** — a project generated from this
+  branch (`tbnew`, ports moved with `.mise.local.toml` and a compose override):
+  `mise run check` passed (103 tests, the three generated notification test files
+  among them: 25 tests, 0 failures); `notification_slack_webhooks` has `encrypted_url
+  bytea` and no `url` column; with the variable set inside mise (`.mise.toml`'s `[env]`
+  overrides the shell's, so `NOTIFICATIONS_ADAPTER=knock mise exec -- …` does not select
+  Knock: use `mise exec -- env NOTIFICATIONS_ADAPTER=knock mix run -e ''`), `knock`
+  exited 1 with `environment variable KNOCK_API_KEY is missing (NOTIFICATIONS_ADAPTER=knock)`,
+  `sms` with `NOTIFICATIONS_ADAPTER must be local or knock, got "sms"`, and `knock` with
+  the three values selected `Adapters.Knock`. In a browser under `mise run dev`: the
+  settings page of an organization's owner showed the Slack card ("Not connected", the
+  form); `https://example.com/x` flashed "That is not a Slack incoming-webhook URL …";
+  `https://hooks.slack.com/services/T000/B000/XXXX` reached slack.com and flashed "Slack
+  did not accept that webhook: 404 no_team"; the server log of both events shows
+  `"webhook_url" => "[FILTERED]"`. `mix tinderbox.gen.slack` in a project generated from
+  the commit before (`tbold`) printed the notice and no warning, changed the four
+  modules and three call sites, added six modules, three tests and one `add_slack`
+  migration that creates only `notification_slack_webhooks`; with the dependency removed
+  `mise run check` passed (103 tests), and running the task again exited 1 with `already
+  exists: this project has Slack notifications`. **Not exercised:** a post to a real
+  Slack channel (no `SLACK_TEST_WEBHOOK_URL` was set: connected state, a delivered
+  message and a webhook Slack removed are covered by the generated tests against
+  `Req.Test` stubs), and Knock itself: the adapter follows Knock's OpenAPI document and
+  is proven against stubbed HTTP only; no Knock account was used.
 
 Not exercised: the untrusted-config path of `mise trust`. mise on the machine these
 runs were made on never gated `.mise.toml` (a config with templates and hooks was

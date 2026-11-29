@@ -1,0 +1,34 @@
+@moduledoc """
+Triggers one Knock workflow for the recipients of a notification.
+
+Enqueued by `<%= inspect(@prefix) %>.Notifications.Adapters.Knock`, in the caller's transaction
+when there is one. Five attempts; the job id is the `Idempotency-Key`, so a retry after
+a lost answer does not notify twice. A request Knock refuses (an unknown workflow, a
+malformed recipient) is cancelled rather than retried.
+"""
+
+use Oban.Worker, queue: :notifications, max_attempts: 5
+
+alias <%= inspect(@prefix) %>.Notifications.Adapters.Knock
+
+@impl Oban.Worker
+def perform(%Oban.Job{id: id, args: %{"key" => key} = args}) do
+  body =
+    args
+    |> Map.take(["recipients", "data", "actor"])
+    |> Map.reject(fn {_name, value} -> is_nil(value) end)
+
+  path = "/v1/workflows/#{Knock.workflow(key)}/trigger"
+  headers = [{"idempotency-key", "notification-#{id}"}]
+
+  case Knock.request(:post, path, json: body, headers: headers) do
+    {:ok, _run} ->
+      :ok
+
+    {:error, {:knock, status, answer}} when status in 400..499 and status != 429 ->
+      {:cancel, "Knock refused #{key}: #{status} #{inspect(answer)}"}
+
+    {:error, reason} ->
+      {:error, reason}
+  end
+end

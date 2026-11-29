@@ -2,7 +2,7 @@
 
 A Phoenix and Ash application generated with tinderbox's SaaS stack: sign-in with a
 password or SSO (OpenID Connect), two-factor authentication, organizations with
-members and invitations, notifications (in-app and email), Stripe billing, an admin
+members and invitations, notifications (in-app, email and Slack), Stripe billing, an admin
 section, a JSON:API, events over NATS JetStream, feature flags, and health, metrics
 and tracing.
 
@@ -68,6 +68,17 @@ carries `x-ratelimit-limit` and `x-ratelimit-remaining`; past the limit the API
 answers `429` with `retry-after` (seconds). The counters are Hammer's ETS tables
 (`<%= inspect(@prefix) %>.RateLimit`), so the limit is per node: multi-node deployments
 switch `backend:` to Hammer's Redis backend.
+
+Notifications (`<%= inspect(@prefix) %>.Notifications`) are delivered by an adapter that
+`NOTIFICATIONS_ADAPTER` picks: `local` (the default: the inbox in this database, email
+through Oban and Swoosh, and each organization's Slack channel through the incoming
+webhook its owners or admins paste at `/settings/notifications`) or `knock`
+(https://knock.app, through `<%= inspect(@prefix) %>.Notifications.Adapters.Knock`, whose moduledoc
+lists the workflows to create there). With `knock`, `KNOCK_API_KEY` (the environment's
+secret key), `KNOCK_FEED_CHANNEL_ID` and `KNOCK_SLACK_CHANNEL_ID` are required, and the
+application refuses to start without them. `.mise.toml` sets the adapter, so choose
+`knock` in `.mise.local.toml`. Tests always run on `local`, with Slack and Knock answered
+by `Req.Test` stubs.
 
 Production (the release image, `mix phx.gen.release --docker`) refuses to start
 without `DATABASE_URL`, `SECRET_KEY_BASE`, `TOKEN_SIGNING_SECRET` and `CLOAK_KEY`
@@ -289,7 +300,10 @@ be reached; everything else works.
   that should be counted differently calls `<%= inspect(@prefix) %>.RateLimit.hit(key, window_ms, limit)`
   itself; it answers `{:allow, count}` or `{:deny, retry_after_ms}`.
 * Notify an organization's owners and admins with
-  `<%= inspect(@accounts) %>.managers/1` as the recipients. From an action,
+  `<%= inspect(@accounts) %>.managers/1` as the recipients, and the organization's Slack
+  channel (when its owners connected one at `/settings/notifications`) by adding the
+  organization: `recipients: [organization | <%= inspect(@accounts) %>.managers(organization.id)]`
+  (`%{organization_id: id}` does too). From an action,
   `change {<%= inspect(@accounts) %>.Changes.NotifyManagers, key: "thing.created", data: {Module, :function}}`
   does it after commit; add the key to `<%= inspect(@prefix) %>.Notifications.Catalog`.
 * `<%= inspect(@prefix) %>.Events.AshNotifier` publishes a record's **public**
