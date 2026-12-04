@@ -39,6 +39,12 @@ defmodule Tinderbox.Gen.SaasTest do
           lib/test/notifications/notification.ex
           lib/test/notifications/preference.ex
           lib/test/notifications/adapters/local.ex
+          lib/test/notifications/recipients.ex
+          lib/test/notifications/slack_webhook.ex
+          lib/test/notifications/slack.ex
+          lib/test/notifications/workers/send_slack.ex
+          lib/test/notifications/adapters/knock.ex
+          lib/test/notifications/workers/trigger_knock.ex
           lib/test/events.ex
           lib/test/events/stream_bootstrap.ex
           lib/test/events/consumer.ex
@@ -76,6 +82,9 @@ defmodule Tinderbox.Gen.SaasTest do
           test/support/fixtures.ex
           test/support/live_test_helpers.ex
           test/test_web/live/members_live_test.exs
+          test/test/notifications_test.exs
+          test/test/notifications/knock_test.exs
+          test/test_web/live/notification_settings_live_test.exs
           test/test_web/live/activity_live_test.exs
           test/test_web/live/connections_live_test.exs
           test/test_web/api_connections_test.exs
@@ -507,8 +516,59 @@ defmodule Tinderbox.Gen.SaasTest do
        %{igniter: igniter} do
     sync = source(igniter, "lib/test/billing/changes/sync_subscription.ex")
 
-    assert_has(sync, "recipients: Test.Accounts.managers(organization.id)")
+    assert_has(sync, "recipients: [organization | Test.Accounts.managers(organization.id)]")
     refute_has(sync, "defp managers")
+  end
+
+  test "the facade resolves recipients, so every adapter notifies the same people",
+       %{igniter: igniter} do
+    facade = source(igniter, "lib/test/notifications.ex")
+    recipients = source(igniter, "lib/test/notifications/recipients.ex")
+    local = source(igniter, "lib/test/notifications/adapters/local.ex")
+
+    assert_has(facade, "adapter().trigger(key, Recipients.targets(recipients, actor), data")
+    assert_has(recipients, "defp resolve(%Organization{id: id}), do: {:organization, id}")
+    refute_has(local, "defp resolve(")
+  end
+
+  test "Slack is one encrypted webhook per organization, connected on the settings page",
+       %{igniter: igniter} do
+    webhook = source(igniter, "lib/test/notifications/slack_webhook.ex")
+    facade = source(igniter, "lib/test/notifications.ex")
+    local = source(igniter, "lib/test/notifications/adapters/local.ex")
+    page = source(igniter, "lib/test_web/notification_settings_live.ex")
+
+    assert_has(webhook, "vault Test.Vault")
+    assert_has(webhook, "attributes [:url]")
+    assert_has(facade, "resource Test.Notifications.SlackWebhook")
+    assert_has(facade, "def connect_slack(user, organization, url)")
+    assert_has(local, "defp deliver(key, {:organization, organization_id}, data)")
+    assert_has(page, ~s(phx-submit="connect_slack"))
+    assert_has(page, ~s(name="webhook_url"))
+
+    accept = source(igniter, "lib/test/accounts/changes/accept_invitation.ex")
+    notify = source(igniter, "lib/test/accounts/changes/notify_managers.ex")
+    assert_has(accept, "[organization | managers]")
+
+    assert_has(
+      notify,
+      "%{organization_id: record.organization_id} | Accounts.managers(record.organization_id)"
+    )
+
+    assert source(igniter, "config/config.exs") =~
+             ~r/filter_parameters[:,]\s*\["password", "webhook_url"\]/
+  end
+
+  test "NOTIFICATIONS_ADAPTER selects the local or the Knock adapter, and tests stub HTTP",
+       %{igniter: igniter} do
+    runtime = source(igniter, "config/runtime.exs")
+    knock = source(igniter, "lib/test/notifications/adapters/knock.ex")
+
+    assert_has(runtime, ~s[System.get_env("NOTIFICATIONS_ADAPTER", "local")])
+    assert_has(runtime, ~s("knock" -> Test.Notifications.Adapters.Knock))
+    assert_has(runtime, "plug: {Req.Test, Test.Notifications}")
+    assert_has(knock, "URI.encode(notification_id, &URI.char_unreserved?/1)")
+    assert_has(knock, "connect_options: [timeout: 2_000]")
   end
 
   test "queues the release image, one migration run and the notices", %{igniter: igniter} do

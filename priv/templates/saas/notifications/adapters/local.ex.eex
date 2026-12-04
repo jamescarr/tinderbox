@@ -1,39 +1,42 @@
 @moduledoc """
-The notification adapter that keeps everything in this application: in-app
-notifications are rows in `notifications`, per-key channel rules are rows in
-`notification_preferences`, and email is an Oban job
-(`<%= inspect(@prefix) %>.Notifications.Workers.SendEmail`) delivered through Swoosh.
+The notification adapter that keeps everything in this application. What each target
+of `trigger/3` gets:
 
-For each recipient, `trigger/3` looks up the user's rule for the key (their row
-for the key, else their `"*"` row, else everything on) and delivers on each
-enabled channel. A recipient given as `%{email: address}` who has no account is
-email-only. Like Knock, the actor is never notified of their own action.
+| Target | Delivery |
+|---|---|
+| a user | an in-app notification (a row in `notifications`, broadcast to the open pages) and an email (`<%= inspect(@prefix) %>.Notifications.Workers.SendEmail`, through Swoosh), each when the user's rule for the key allows it |
+| an email address without an account | an email |
+| an organization | a Slack message (`<%= inspect(@prefix) %>.Notifications.Workers.SendSlack`), when it connected a webhook |
+
+The user's rule for the key is their row for the key, else their `"*"` row, else
+everything on, and rows live in `notification_preferences`. Slack has no per-key
+rule: everything addressed to the organization is posted, and disconnecting is the
+off switch. The webhook URL is stored encrypted (`notification_slack_webhooks`) and
+never travels in a job.
+
+Who is a target (the actor is left out, nobody twice) is decided by
+`<%= inspect(@prefix) %>.Notifications.Recipients` before an adapter is called.
+
+To add a channel, add a `deliver/3` clause and, when it leaves the application, a
+worker like `<%= inspect(@prefix) %>.Notifications.Workers.SendSlack`.
 """
 
 @behaviour <%= inspect(@prefix) %>.Notifications.Adapter
 
 require Ash.Query
-require Logger
 
 alias <%= inspect(@prefix) %>.Notifications.Catalog
 alias <%= inspect(@prefix) %>.Notifications.Notification
 alias <%= inspect(@prefix) %>.Notifications.Preference
+alias <%= inspect(@prefix) %>.Notifications.SlackWebhook
 alias <%= inspect(@prefix) %>.Notifications.Workers.SendEmail
-alias <%= inspect(@user) %>, as: User
+alias <%= inspect(@prefix) %>.Notifications.Workers.SendSlack
 
 @default_channels %{in_app: true, email: true}
 @feed_limit 50
 
 @impl true
-def trigger(key, %{recipients: recipients, data: data} = params, _opts) do
-  actor_id = actor_id(params[:actor])
-
-  recipients
-  |> Enum.map(&resolve/1)
-  |> Enum.reject(&(&1 == :skip or user_id(&1) == actor_id and actor_id != nil))
-  |> Enum.uniq_by(&recipient_key/1)
-  |> Enum.each(&deliver(key, &1, data))
-end
+def trigger(key, targets, data, _opts), do: Enum.each(targets, &deliver(key, &1, data))
 
 @impl true
 def feed(user, opts) do
@@ -106,40 +109,36 @@ def set_preference(user, key, channel, enabled?) when channel in [:in_app, :emai
   end
 end
 
-# -- recipients -------------------------------------------------------------
-
-defp resolve(%User{} = user), do: {:user, user}
-
-defp resolve(%{email: email}) when is_binary(email) do
-  case User |> Ash.Query.filter(email == ^email) |> Ash.read_one(authorize?: false) do
-    {:ok, nil} -> {:email, email}
-    {:ok, user} -> {:user, user}
-    {:error, error} -> skip(email, error)
+@impl true
+def slack_connection(organization_id) do
+  case webhook(organization_id) do
+    nil -> nil
+    webhook -> %{last_error: webhook.last_error}
   end
 end
 
-defp resolve(user_id) when is_binary(user_id) do
-  case Ash.get(User, user_id, authorize?: false) do
-    {:ok, user} -> {:user, user}
-    {:error, error} -> skip(user_id, error)
+@impl true
+def connect_slack(organization_id, url) do
+  result =
+    case webhook(organization_id) do
+      nil ->
+        attributes = %{organization_id: organization_id, url: url}
+        Ash.create(SlackWebhook, attributes, action: :connect, authorize?: false)
+
+      webhook ->
+        Ash.update(webhook, %{url: url, last_error: nil}, action: :reconnect, authorize?: false)
+    end
+
+  with {:ok, _webhook} <- result, do: :ok
+end
+
+@impl true
+def disconnect_slack(organization_id) do
+  case webhook(organization_id) do
+    nil -> :ok
+    webhook -> Ash.destroy(webhook, authorize?: false)
   end
 end
-
-defp resolve(other), do: skip(other, :unsupported_recipient)
-
-defp skip(recipient, reason) do
-  Logger.warning("notification recipient #{inspect(recipient)} skipped: #{inspect(reason)}")
-  :skip
-end
-
-defp actor_id(%{id: id}), do: id
-defp actor_id(_other), do: nil
-
-defp user_id({:user, %{id: id}}), do: id
-defp user_id(_other), do: nil
-
-defp recipient_key({:user, user}), do: {:user, user.id}
-defp recipient_key({:email, email}), do: {:email, String.downcase(email)}
 
 # -- delivery ---------------------------------------------------------------
 
@@ -151,6 +150,11 @@ defp deliver(key, {:user, user}, data) do
 end
 
 defp deliver(key, {:email, address}, data), do: email(key, address, data)
+
+# No job for an organization without a webhook.
+defp deliver(key, {:organization, organization_id}, data) do
+  if webhook(organization_id), do: slack(key, organization_id, data)
+end
 
 # The user's row for the key, else their `"*"` row, else everything on.
 defp channels_for(key, user) do
@@ -189,4 +193,22 @@ defp email(key, address, data) do
   %{"to" => address, "key" => key, "title" => data.title, "body" => data[:body], "url" => data[:url]}
   |> SendEmail.new()
   |> Oban.insert!()
+end
+
+defp slack(key, organization_id, data) do
+  %{
+    "organization_id" => organization_id,
+    "key" => key,
+    "title" => data.title,
+    "body" => data[:body],
+    "url" => data[:url]
+  }
+  |> SendSlack.new()
+  |> Oban.insert!()
+end
+
+defp webhook(organization_id) do
+  SlackWebhook
+  |> Ash.Query.filter(organization_id == ^organization_id)
+  |> Ash.read_one!(authorize?: false)
 end

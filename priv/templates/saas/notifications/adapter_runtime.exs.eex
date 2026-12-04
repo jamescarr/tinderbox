@@ -1,0 +1,38 @@
+# Notifications (<%= inspect(@prefix) %>.Notifications). NOTIFICATIONS_ADAPTER picks what is behind the facade:
+#
+#   local  this application: the inbox in Postgres, email through Oban and Swoosh, each
+#          organization's Slack channel through its incoming webhook
+#   knock  https://knock.app (<%= inspect(@prefix) %>.Notifications.Adapters.Knock, whose moduledoc
+#          lists what to create there): KNOCK_API_KEY is the environment's secret key,
+#          KNOCK_FEED_CHANNEL_ID the in-app feed channel, KNOCK_SLACK_CHANNEL_ID the Slack channel
+#
+# Tests always run on `local`, and their HTTP calls (Slack, Knock) go to Req.Test stubs.
+notifications_adapter =
+  case if(config_env() == :test, do: "local", else: System.get_env("NOTIFICATIONS_ADAPTER", "local")) do
+    "local" -> <%= inspect(@prefix) %>.Notifications.Adapters.Local
+    "knock" -> <%= inspect(@prefix) %>.Notifications.Adapters.Knock
+    other -> raise "NOTIFICATIONS_ADAPTER must be local or knock, got #{inspect(other)}"
+  end
+
+# A placeholder counts as missing: with `knock` the application refuses to start on one.
+knock_setting = fn name ->
+  case System.get_env(name) do
+    value when value not in [nil, "", "replace_me"] ->
+      value
+
+    _missing ->
+      if notifications_adapter == <%= inspect(@prefix) %>.Notifications.Adapters.Knock,
+        do: raise("environment variable #{name} is missing (NOTIFICATIONS_ADAPTER=knock)"),
+        else: nil
+  end
+end
+
+config <%= inspect(@app) %>, :notifications,
+  adapter: notifications_adapter,
+  knock: [
+    api_key: knock_setting.("KNOCK_API_KEY"),
+    feed_channel_id: knock_setting.("KNOCK_FEED_CHANNEL_ID"),
+    slack_channel_id: knock_setting.("KNOCK_SLACK_CHANNEL_ID")
+  ],
+  req_options:
+    if(config_env() == :test, do: [plug: {Req.Test, <%= inspect(@prefix) %>.Notifications}], else: [])

@@ -1,16 +1,29 @@
 @moduledoc """
 The contract a notification backend implements.
 
-`<%= inspect(@prefix) %>.Notifications` delegates every call to the adapter configured under
-`config <%= inspect(@app) %>, :notifications, adapter: Module`. The shipped adapter is
-`<%= inspect(@prefix) %>.Notifications.Adapters.Local`; a Knock adapter would map the callbacks as
-described in the facade's documentation.
+`<%= inspect(@prefix) %>.Notifications` delegates to the adapter configured under
+`config <%= inspect(@app) %>, :notifications, adapter: Module`. The facade decides who is
+notified (`<%= inspect(@prefix) %>.Notifications.Recipients`) and who may connect Slack; the adapter
+delivers and remembers. `NOTIFICATIONS_ADAPTER` selects
+`<%= inspect(@prefix) %>.Notifications.Adapters.Local` or `<%= inspect(@prefix) %>.Notifications.Adapters.Knock`.
 """
 
 @typedoc "A user struct, as returned by the accounts domain."
 @type user :: struct()
 
-@type recipient :: user() | String.t() | %{required(:email) => String.t()}
+@typedoc "An organization struct, as returned by the accounts domain."
+@type organization :: struct()
+
+@typedoc "What callers pass to `trigger/3`."
+@type recipient ::
+        user()
+        | String.t()
+        | %{required(:email) => String.t()}
+        | organization()
+        | %{required(:organization_id) => String.t()}
+
+@typedoc "A resolved recipient. An organization is reached on its Slack channel."
+@type target :: {:user, user()} | {:email, String.t()} | {:organization, String.t()}
 
 @type data :: %{
         required(:title) => String.t(),
@@ -29,12 +42,36 @@ described in the facade's documentation.
 
 @type preferences :: %{String.t() => %{in_app: boolean(), email: boolean()}}
 
-@callback trigger(key :: String.t(), params(), keyword()) :: :ok | {:error, term()}
-@callback feed(user(), keyword()) :: [struct()]
+@typedoc "An inbox entry: a map or struct with at least these keys."
+@type notification :: %{
+        required(:id) => String.t(),
+        required(:title) => String.t() | nil,
+        required(:body) => String.t() | nil,
+        required(:url) => String.t() | nil,
+        required(:read_at) => DateTime.t() | nil,
+        required(:inserted_at) => DateTime.t(),
+        optional(atom()) => term()
+      }
+
+@typedoc "An organization's Slack connection; `last_error` is why Slack last refused a message."
+@type slack_connection :: %{last_error: String.t() | nil}
+
+@doc "Delivers `key` to each target. `opts[:actor]` is the user who caused it (already left out of the targets), or `nil`."
+@callback trigger(key :: String.t(), [target()], data(), opts :: keyword()) ::
+            :ok | {:error, term()}
+@callback feed(user(), keyword()) :: [notification()]
 @callback unread_count(user()) :: non_neg_integer()
-@callback mark_read(user(), notification_id :: String.t()) :: {:ok, struct()} | {:error, term()}
+@callback mark_read(user(), notification_id :: String.t()) ::
+            {:ok, notification()} | {:error, term()}
 @callback mark_all_read(user()) :: :ok | {:error, term()}
-@callback archive(user(), notification_id :: String.t()) :: {:ok, struct()} | {:error, term()}
+@callback archive(user(), notification_id :: String.t()) ::
+            {:ok, notification()} | {:error, term()}
 @callback preferences(user()) :: preferences()
 @callback set_preference(user(), key :: String.t(), channel(), boolean()) ::
             :ok | {:error, term()}
+@callback slack_connection(organization_id :: String.t()) :: slack_connection() | nil
+
+@doc "Remembers the webhook, replacing an earlier one. The facade has checked the caller, the URL, and that Slack accepts it."
+@callback connect_slack(organization_id :: String.t(), url :: String.t()) ::
+            :ok | {:error, term()}
+@callback disconnect_slack(organization_id :: String.t()) :: :ok | {:error, term()}

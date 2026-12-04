@@ -43,6 +43,52 @@ defmodule Tinderbox.GenTest do
     end
   end
 
+  describe "same_code?/2" do
+    test "formatting does not matter" do
+      assert Gen.same_code?("foo(a, [b: 1])\n", "foo a,\n  b: 1\n")
+    end
+
+    test "whitespace inside a ~H template does not matter" do
+      spread =
+        "def render(assigns) do\n  ~H\"\"\"\n  <div class=\"a\">\n    {@x}\n  </div>\n  \"\"\"\nend\n"
+
+      tight = "def render(assigns) do\n  ~H\"\"\"\n  <div class=\"a\">{@x}</div>\n  \"\"\"\nend\n"
+
+      assert Gen.same_code?(spread, tight)
+    end
+
+    test "comments do not count" do
+      assert Gen.same_code?("def a, do: 1", "# note\ndef a do\n  1\nend")
+    end
+
+    test "different code is different" do
+      refute Gen.same_code?("def a, do: 1", "def a, do: 2")
+    end
+
+    test "source that does not parse is never the same" do
+      refute Gen.same_code?("def a do", "def a do")
+    end
+  end
+
+  describe "unchanged?/3" do
+    setup do
+      files = %{"lib/test/thing.ex" => "defmodule Test.Thing do\n  def a, do: 1\nend\n"}
+      {:ok, igniter: test_project(files: files)}
+    end
+
+    test "is true while the module is still the body", %{igniter: igniter} do
+      assert {_igniter, true} = Gen.unchanged?(igniter, Test.Thing, "def a do\n  1\nend")
+    end
+
+    test "is false once it differs", %{igniter: igniter} do
+      assert {_igniter, false} = Gen.unchanged?(igniter, Test.Thing, "def a, do: 2")
+    end
+
+    test "is :missing for a module the project does not have", %{igniter: igniter} do
+      assert {_igniter, :missing} = Gen.unchanged?(igniter, Test.Other, "def a, do: 1")
+    end
+  end
+
   describe "next_steps/3" do
     test "points at mise by default, and names what it runs" do
       assert Gen.next_steps(:api, []) =~ "mise trust && mise run dev"

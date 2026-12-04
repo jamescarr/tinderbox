@@ -71,7 +71,7 @@ defp notify(_changeset, invitation, actor) do
     |> Enum.reject(&(&1.id == actor.id))
 
   Notifications.trigger("member.joined", %{
-    recipients: managers,
+    recipients: [organization | managers],
     actor: actor,
     data: %{
       title: "#{actor.email} joined #{organization.name}",

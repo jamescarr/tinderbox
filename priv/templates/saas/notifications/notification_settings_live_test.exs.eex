@@ -1,0 +1,64 @@
+defmodule <%= inspect(@web) %>.NotificationSettingsLiveTest do
+  use <%= inspect(@web) %>.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import <%= inspect(@prefix) %>.Fixtures
+  import <%= inspect(@web) %>.LiveTestHelpers
+
+  alias <%= inspect(@notifications) %>
+
+  @url "https://hooks.slack.com/services/T000/B000/XXXX"
+
+  setup do
+    owner = user_fixture()
+    %{owner: owner, organization: organization_fixture(owner)}
+  end
+
+  test "an owner sees the Slack form, a member no Slack card", %{
+    conn: conn,
+    owner: owner,
+    organization: organization
+  } do
+    {:ok, view, _html} = live(sign_in(conn, owner), ~p"/settings/notifications")
+    assert has_element?(view, "#slack-form")
+
+    member = user_fixture()
+    membership_fixture(organization, member, :member)
+
+    {:ok, view, _html} = live(sign_in(build_conn(), member), ~p"/settings/notifications")
+    refute has_element?(view, "#slack")
+  end
+
+  test "connecting and disconnecting", %{conn: conn, owner: owner, organization: organization} do
+    {:ok, view, _html} = open(conn, owner, 200, "ok")
+
+    view |> form("#slack-form", webhook_url: @url) |> render_submit()
+
+    assert has_element?(view, "#slack-disconnect")
+    assert Notifications.slack_connection(organization) == %{last_error: nil}
+
+    view |> element("#slack-disconnect") |> render_click()
+
+    assert has_element?(view, "#slack-form")
+  end
+
+  test "Slack refusing shows why", %{conn: conn, owner: owner} do
+    {:ok, view, _html} = open(conn, owner, 404, "no_service")
+
+    html = view |> form("#slack-form", webhook_url: @url) |> render_submit()
+
+    assert html =~ "Slack did not accept that webhook: 404 no_service"
+    assert has_element?(view, "#slack-form")
+  end
+
+  # The page's process makes the HTTP call, and `Req.Test.allow/3` only passes on a stub
+  # that exists: stub, mount, allow.
+  defp open(conn, user, status, body) do
+    Req.Test.stub(Notifications, fn conn -> Plug.Conn.send_resp(conn, status, body) end)
+
+    {:ok, view, html} = live(sign_in(conn, user), ~p"/settings/notifications")
+    Req.Test.allow(Notifications, self(), view.pid)
+
+    {:ok, view, html}
+  end
+end

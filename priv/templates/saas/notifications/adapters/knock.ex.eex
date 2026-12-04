@@ -1,0 +1,256 @@
+@moduledoc """
+The notification adapter for Knock (https://knock.app), selected with
+`NOTIFICATIONS_ADAPTER=knock`. The facade, `<%= inspect(@prefix) %>.Notifications`, decides who
+is notified; this module hands the targets to Knock and reads the inbox back.
+
+## What to create in Knock
+
+  * One workflow per key in `<%= inspect(@prefix) %>.Notifications.Catalog`, keyed with `.` as `-`
+    (`member.invited` is the workflow `member-invited`), with an in-app feed step, an
+    email step and a Slack step.
+  * Templates read the trigger data: `{{ title }}`, `{{ body }}` and `{{ url }}` (as
+    given), and `{{ link }}` (absolute, for email and Slack).
+  * `KNOCK_API_KEY` is the environment's secret key, `KNOCK_FEED_CHANNEL_ID` the in-app
+    feed channel and `KNOCK_SLACK_CHANNEL_ID` the Slack channel (see `config/runtime.exs`).
+  * Organizations are objects of the `organizations` collection: an organization's
+    Slack webhook is the channel data of its object.
+
+## What differs from the local adapter
+
+  * A trigger is an Oban job (`<%= inspect(@prefix) %>.Notifications.Workers.TriggerKnock`), not
+    a synchronous write.
+  * The inbox and the badge are not live: there is no `{:notification_created, _}`, and
+    pages read Knock when they mount. A LiveView mounts twice (the HTTP render, then the
+    connected one), so every signed-in page makes the unread-count request twice, and the
+    inbox and the settings page repeat their own reads. There is no circuit breaker: a slow
+    Knock delays each of those requests by up to its 5 s timeout before the fallback below.
+  * `mark_all_read/1` is asynchronous at Knock.
+  * When Knock cannot be reached the inbox is empty, the count 0 and the settings all
+    on, with a log warning.
+  * An email address without an account is identified in Knock by the lowercased address.
+"""
+
+@behaviour <%= inspect(@prefix) %>.Notifications.Adapter
+
+require Logger
+
+alias <%= inspect(@prefix) %>.Notifications.Catalog
+alias <%= inspect(@prefix) %>.Notifications.Workers.TriggerKnock
+
+@collection "organizations"
+@channel_types %{in_app: "in_app_feed", email: "email"}
+@feed_limit 50
+
+@impl true
+def trigger(_key, [], _data, _opts), do: :ok
+
+def trigger(key, targets, data, opts) do
+  args = %{
+    key: key,
+    recipients: Enum.map(targets, &recipient/1),
+    actor: actor(opts[:actor]),
+    data: data |> Map.put(:key, key) |> Map.put(:link, absolute(data[:url]))
+  }
+
+  case args |> TriggerKnock.new() |> Oban.insert() do
+    {:ok, _job} -> :ok
+    {:error, error} -> {:error, error}
+  end
+end
+
+@impl true
+def feed(user, opts) do
+  params = [page_size: Keyword.get(opts, :limit, @feed_limit), archived: "exclude"]
+
+  case request(:get, feed_path(user), params: params) do
+    {:ok, %{"entries" => entries}} -> Enum.map(entries, &notification/1)
+    {:error, reason} -> degraded("feed", reason, [])
+  end
+end
+
+@impl true
+def unread_count(user) do
+  case request(:get, feed_path(user), params: [page_size: 1, archived: "exclude"]) do
+    {:ok, %{"meta" => %{"unread_count" => count}}} -> count
+    {:error, reason} -> degraded("unread count", reason, 0)
+  end
+end
+
+@impl true
+def mark_read(user, notification_id), do: update_message(user, notification_id, "read")
+
+@impl true
+def archive(user, notification_id), do: update_message(user, notification_id, "archived")
+
+@impl true
+def mark_all_read(user) do
+  path = "/v1/channels/#{config()[:feed_channel_id]}/messages/bulk/read"
+
+  case request(:post, path, json: %{recipient_ids: [user.id], engagement_status: "unread"}) do
+    {:ok, _operation} -> :ok
+    {:error, reason} -> {:error, reason}
+  end
+end
+
+@impl true
+def preferences(user) do
+  set =
+    case request(:get, preferences_path(user)) do
+      {:ok, set} -> set
+      {:error, reason} -> degraded("preferences", reason, %{})
+    end
+
+  Map.new(Catalog.keys(), fn %{key: key} ->
+    {key, %{in_app: on?(set, key, "in_app_feed"), email: on?(set, key, "email")}}
+  end)
+end
+
+@impl true
+def set_preference(user, key, channel, enabled?) when channel in [:in_app, :email] do
+  body = %{
+    "__persistence_strategy__" => "merge",
+    "workflows" => %{workflow(key) => %{"channel_types" => %{@channel_types[channel] => enabled?}}}
+  }
+
+  case request(:put, preferences_path(user), json: body) do
+    {:ok, _set} -> :ok
+    {:error, reason} -> {:error, reason}
+  end
+end
+
+@impl true
+def slack_connection(organization_id) do
+  case request(:get, slack_path(organization_id)) do
+    {:ok, _channel_data} -> %{last_error: nil}
+    {:error, {:knock, 404, _body}} -> nil
+    {:error, reason} -> degraded("Slack connection", reason, nil)
+  end
+end
+
+@impl true
+def connect_slack(organization_id, url) do
+  body = %{data: %{connections: [%{incoming_webhook: %{url: url}}]}}
+
+  case request(:put, slack_path(organization_id), json: body) do
+    {:ok, _channel_data} -> :ok
+    {:error, reason} -> {:error, reason}
+  end
+end
+
+@impl true
+def disconnect_slack(organization_id) do
+  case request(:delete, slack_path(organization_id)) do
+    {:ok, _body} -> :ok
+    {:error, {:knock, 404, _body}} -> :ok
+    {:error, reason} -> {:error, reason}
+  end
+end
+
+@doc false
+# Knock's workflow keys cannot hold a dot: "member.invited" is the workflow "member-invited".
+@spec workflow(String.t()) :: String.t()
+def workflow(key), do: String.replace(key, ".", "-")
+
+@doc false
+# One call to Knock's API: `{:ok, decoded_body}` for a 2xx. No retries and short
+# timeouts: reads run while a page mounts; the trigger job has Oban's retries.
+@spec request(atom(), String.t(), keyword()) ::
+        {:ok, term()} | {:error, {:knock, pos_integer(), term()} | {:unreachable, String.t()}}
+def request(method, path, options \\ []) do
+  settings = Application.get_env(<%= inspect(@app) %>, :notifications, [])
+
+  [
+    method: method,
+    base_url: "https://api.knock.app",
+    url: path,
+    auth: {:bearer, config()[:api_key]},
+    retry: false,
+    redirect: false,
+    connect_options: [timeout: 2_000],
+    receive_timeout: 5_000
+  ]
+  |> Keyword.merge(options)
+  |> Keyword.merge(Keyword.get(settings, :req_options, []))
+  |> Req.request()
+  |> case do
+    {:ok, %{status: status, body: body}} when status in 200..299 -> {:ok, body}
+    {:ok, %{status: status, body: body}} -> {:error, {:knock, status, body}}
+    {:error, exception} -> {:error, {:unreachable, Exception.message(exception)}}
+  end
+end
+
+# The message has to be the user's: the server's key could change anyone's.
+defp update_message(user, notification_id, status) do
+  path = "/v1/messages/" <> URI.encode(notification_id, &URI.char_unreserved?/1)
+
+  with {:ok, %{"recipient" => recipient}} when recipient == user.id <- request(:get, path),
+       {:ok, message} <- request(:put, path <> "/" <> status) do
+    {:ok, notification(message)}
+  else
+    {:ok, _someone_elses} -> {:error, :not_found}
+    {:error, reason} -> {:error, reason}
+  end
+end
+
+defp notification(%{"id" => id} = item) do
+  data = item["data"] || %{}
+
+  %{
+    id: id,
+    key: data["key"],
+    title: data["title"],
+    body: data["body"],
+    url: data["url"],
+    data: Map.drop(data, ~w(key title body url link)),
+    read_at: time(item["read_at"]),
+    archived_at: time(item["archived_at"]),
+    inserted_at: time(item["inserted_at"])
+  }
+end
+
+defp time(nil), do: nil
+
+defp time(iso8601) do
+  {:ok, datetime, _offset} = DateTime.from_iso8601(iso8601)
+  datetime
+end
+
+defp on?(set, key, type) do
+  case (set["workflows"] || %{})[workflow(key)] do
+    false ->
+      false
+
+    %{"channel_types" => %{^type => value}} when is_boolean(value) ->
+      value
+
+    _unset ->
+      case set["channel_types"] do
+        %{^type => value} when is_boolean(value) -> value
+        _unset -> true
+      end
+  end
+end
+
+defp recipient({:user, user}), do: %{id: user.id, email: to_string(user.email)}
+defp recipient({:email, address}), do: %{id: String.downcase(address), email: address}
+defp recipient({:organization, id}), do: %{id: id, collection: @collection}
+
+defp actor(nil), do: nil
+defp actor(user), do: %{id: user.id, email: to_string(user.email)}
+
+defp absolute(nil), do: nil
+defp absolute("/" <> _ = path), do: <%= inspect(@endpoint) %>.url() <> path
+defp absolute(url), do: url
+
+defp degraded(what, reason, fallback) do
+  Logger.warning("Knock #{what} unavailable: #{inspect(reason)}")
+  fallback
+end
+
+defp feed_path(user), do: "/v1/users/#{user.id}/feeds/#{config()[:feed_channel_id]}"
+defp preferences_path(user), do: "/v1/users/#{user.id}/preferences/default"
+
+defp slack_path(organization_id),
+  do: "/v1/objects/#{@collection}/#{organization_id}/channel_data/#{config()[:slack_channel_id]}"
+
+defp config, do: Application.get_env(<%= inspect(@app) %>, :notifications, [])[:knock] || []

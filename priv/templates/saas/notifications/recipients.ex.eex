@@ -1,0 +1,71 @@
+@moduledoc """
+Who a notification reaches: the facade resolves the recipients a caller gave into
+targets, and the adapter delivers to each target.
+
+A recipient is one of
+
+  * a user (or a user id): reached in the app and by email,
+  * `%{email: address}`: the user with that address when there is one, else email only,
+  * an organization (or `%{organization_id: id}`): reached on its Slack channel.
+
+The actor, the user who caused the notification, is never notified of their own
+action, and nobody is notified twice. A recipient that cannot be resolved is skipped
+with a log warning.
+"""
+
+require Ash.Query
+require Logger
+
+alias <%= inspect(@accounts) %>.Organization
+alias <%= inspect(@prefix) %>.Notifications.Adapter
+alias <%= inspect(@user) %>, as: User
+
+@doc "The targets for `recipients`, without the actor and without duplicates."
+@spec targets([Adapter.recipient()], Adapter.user() | nil) :: [Adapter.target()]
+def targets(recipients, actor) do
+  actor_id = actor_id(actor)
+
+  recipients
+  |> Enum.map(&resolve/1)
+  |> Enum.reject(&(&1 == :skip or (actor_id != nil and user_id(&1) == actor_id)))
+  |> Enum.uniq_by(&identity/1)
+end
+
+defp resolve(%User{} = user), do: {:user, user}
+
+defp resolve(%Organization{id: id}), do: {:organization, id}
+
+defp resolve(%{organization_id: id} = map) when is_binary(id) and not is_struct(map),
+  do: {:organization, id}
+
+defp resolve(%{email: email}) when is_binary(email) do
+  case User |> Ash.Query.filter(email == ^email) |> Ash.read_one(authorize?: false) do
+    {:ok, nil} -> {:email, email}
+    {:ok, user} -> {:user, user}
+    {:error, error} -> skip(email, error)
+  end
+end
+
+defp resolve(user_id) when is_binary(user_id) do
+  case Ash.get(User, user_id, authorize?: false) do
+    {:ok, user} -> {:user, user}
+    {:error, error} -> skip(user_id, error)
+  end
+end
+
+defp resolve(other), do: skip(other, :unsupported_recipient)
+
+defp skip(recipient, reason) do
+  Logger.warning("notification recipient #{inspect(recipient)} skipped: #{inspect(reason)}")
+  :skip
+end
+
+defp actor_id(%{id: id}), do: id
+defp actor_id(_other), do: nil
+
+defp user_id({:user, %{id: id}}), do: id
+defp user_id(_other), do: nil
+
+defp identity({:user, user}), do: {:user, user.id}
+defp identity({:email, email}), do: {:email, String.downcase(email)}
+defp identity({:organization, id}), do: {:organization, id}

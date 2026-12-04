@@ -1,9 +1,14 @@
 @moduledoc """
 Per-notification channel settings: for each key in
 `<%= inspect(@prefix) %>.Notifications.Catalog`, whether it reaches the user in the app, by email, or both.
+
+For the organization's owners and admins, also its Slack connection: they paste an
+incoming-webhook URL and what the organization is notified of is posted to that channel.
 """
 
 use <%= inspect(@web) %>, :live_view
+
+import <%= inspect(@web) %>.LiveHelpers, only: [manager?: 1]
 
 alias <%= inspect(@prefix) %>.Notifications
 alias <%= inspect(@prefix) %>.Notifications.Catalog
@@ -18,6 +23,7 @@ def mount(_params, _session, socket) do
    socket
    |> assign(:page_title, "Notification settings")
    |> assign(:keys, Catalog.keys())
+   |> assign(:manager?, manager?(socket.assigns.current_membership))
    |> load()}
 end
 
@@ -38,11 +44,39 @@ def handle_event("toggle", %{"key" => key, "channel" => channel} = params, socke
   end
 end
 
+def handle_event("connect_slack", %{"webhook_url" => url}, socket) when is_binary(url) do
+  %{current_user: user, current_organization: organization} = socket.assigns
+
+  case Notifications.connect_slack(user, organization, url) do
+    :ok ->
+      {:noreply,
+       socket
+       |> put_flash(:info, "Slack connected: a confirmation was posted to the channel")
+       |> load()}
+
+    {:error, message} ->
+      {:noreply, put_flash(socket, :error, message)}
+  end
+end
+
+def handle_event("disconnect_slack", _params, socket) do
+  %{current_user: user, current_organization: organization} = socket.assigns
+
+  case Notifications.disconnect_slack(user, organization) do
+    :ok -> {:noreply, socket |> put_flash(:info, "Slack disconnected") |> load()}
+    {:error, message} -> {:noreply, put_flash(socket, :error, message)}
+  end
+end
+
 @impl true
 def handle_info(_message, socket), do: {:noreply, socket}
 
 defp load(socket) do
-  assign(socket, :preferences, Notifications.preferences(socket.assigns.current_user))
+  %{current_user: user, current_organization: organization, manager?: manager?} = socket.assigns
+
+  socket
+  |> assign(:preferences, Notifications.preferences(user))
+  |> assign(:slack, if(manager?, do: Notifications.slack_connection(organization)))
 end
 
 @impl true
@@ -61,48 +95,97 @@ def render(assigns) do
       <:subtitle>Choose how each kind of notification reaches you.</:subtitle>
     </.page_header>
 
-    <.card padded={false}>
-      <div class="overflow-x-auto">
-        <table class="table" id="notification-settings">
-          <thead class="bg-base-200/60 text-xs tracking-wide text-base-content/60 uppercase">
-            <tr>
-              <th scope="col">Notification</th>
-              <th scope="col" class="w-32 text-center">In the app</th>
-              <th scope="col" class="w-32 text-center">Email</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={entry <- @keys} id={"preference-#{entry.key}"}>
-              <td class="font-medium">{entry.label}</td>
-              <td class="text-center">
-                <input
-                  type="checkbox"
-                  class="toggle toggle-primary toggle-sm"
-                  value="true"
-                  checked={@preferences[entry.key].in_app}
-                  phx-click="toggle"
-                  phx-value-key={entry.key}
-                  phx-value-channel="in_app"
-                  aria-label={"#{entry.label}: in the app"}
-                />
-              </td>
-              <td class="text-center">
-                <input
-                  type="checkbox"
-                  class="toggle toggle-primary toggle-sm"
-                  value="true"
-                  checked={@preferences[entry.key].email}
-                  phx-click="toggle"
-                  phx-value-key={entry.key}
-                  phx-value-channel="email"
-                  aria-label={"#{entry.label}: email"}
-                />
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </.card>
+    <div class="space-y-6">
+      <.card padded={false}>
+        <div class="overflow-x-auto">
+          <table class="table" id="notification-settings">
+            <thead class="bg-base-200/60 text-xs tracking-wide text-base-content/60 uppercase">
+              <tr>
+                <th scope="col">Notification</th>
+                <th scope="col" class="w-32 text-center">In the app</th>
+                <th scope="col" class="w-32 text-center">Email</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={entry <- @keys} id={"preference-#{entry.key}"}>
+                <td class="font-medium">{entry.label}</td>
+                <td class="text-center">
+                  <input
+                    type="checkbox"
+                    class="toggle toggle-primary toggle-sm"
+                    value="true"
+                    checked={@preferences[entry.key].in_app}
+                    phx-click="toggle"
+                    phx-value-key={entry.key}
+                    phx-value-channel="in_app"
+                    aria-label={"#{entry.label}: in the app"}
+                  />
+                </td>
+                <td class="text-center">
+                  <input
+                    type="checkbox"
+                    class="toggle toggle-primary toggle-sm"
+                    value="true"
+                    checked={@preferences[entry.key].email}
+                    phx-click="toggle"
+                    phx-value-key={entry.key}
+                    phx-value-channel="email"
+                    aria-label={"#{entry.label}: email"}
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </.card>
+
+      <.card :if={@manager?} id="slack">
+        <:title>Slack</:title>
+        <:description>
+          Post what {@current_organization.name}'s owners and admins are notified of to a Slack channel.
+        </:description>
+        <:actions>
+          <.badge :if={@slack} color="success">Connected</.badge>
+          <.badge :if={!@slack} color="neutral">Not connected</.badge>
+        </:actions>
+
+        <.alert
+          :if={@slack && @slack.last_error}
+          kind="warning"
+          title="Slack refused the last message"
+          class="mb-4"
+        >
+          {@slack.last_error}. Disconnect, then connect a new webhook.
+        </.alert>
+
+        <form :if={!@slack} id="slack-form" phx-submit="connect_slack" class="space-y-3">
+          <.input
+            type="url"
+            id="slack-webhook-url"
+            name="webhook_url"
+            value=""
+            label="Incoming webhook URL"
+            placeholder="https://hooks.slack.com/services/…"
+            required
+          />
+          <p class="text-sm text-base-content/70">
+            Create one for a channel at api.slack.com/apps: your app, Incoming Webhooks, Add New Webhook.
+          </p>
+          <.button variant="primary" phx-disable-with="Connecting...">Connect</.button>
+        </form>
+
+        <.button
+          :if={@slack}
+          id="slack-disconnect"
+          type="button"
+          class="btn btn-ghost btn-sm text-error"
+          phx-click="disconnect_slack"
+          data-confirm="Stop posting notifications to Slack?"
+        >
+          Disconnect
+        </.button>
+      </.card>
+    </div>
   </Layouts.app>
   """
 end

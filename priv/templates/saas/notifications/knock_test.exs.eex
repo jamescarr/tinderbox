@@ -1,0 +1,225 @@
+defmodule <%= inspect(@notifications) %>.KnockTest do
+  use <%= inspect(@prefix) %>.DataCase, async: false
+  use Oban.Testing, repo: <%= inspect(@repo) %>
+
+  import <%= inspect(@prefix) %>.Fixtures
+
+  alias <%= inspect(@endpoint) %>
+  alias <%= inspect(@notifications) %>
+  alias <%= inspect(@notifications) %>.Adapters.Knock
+  alias <%= inspect(@notifications) %>.Workers.TriggerKnock
+
+  @url "https://hooks.slack.com/services/T000/B000/XXXX"
+
+  setup do
+    config = Application.fetch_env!(<%= inspect(@app) %>, :notifications)
+
+    Application.put_env(
+      <%= inspect(@app) %>,
+      :notifications,
+      Keyword.merge(config,
+        adapter: Knock,
+        knock: [api_key: "sk_test", feed_channel_id: "feed-1", slack_channel_id: "slack-1"]
+      )
+    )
+
+    on_exit(fn -> Application.put_env(<%= inspect(@app) %>, :notifications, config) end)
+
+    %{user: user_fixture()}
+  end
+
+  test "through the facade, a trigger becomes a job carrying Knock's payload", %{user: user} do
+    id = Ash.UUID.generate()
+
+    assert :ok =
+             Notifications.trigger("member.joined", %{
+               recipients: [user, %{email: "New@Example.com"}, %{organization_id: id}],
+               data: %{title: "T", url: "/x"}
+             })
+
+    assert [%{args: args}] = all_enqueued(worker: TriggerKnock)
+    assert args["key"] == "member.joined"
+
+    assert args["recipients"] == [
+             %{"id" => user.id, "email" => to_string(user.email)},
+             %{"id" => "new@example.com", "email" => "New@Example.com"},
+             %{"id" => id, "collection" => "organizations"}
+           ]
+
+    assert args["data"]["link"] == Endpoint.url() <> "/x"
+    assert args["data"]["key"] == "member.joined"
+  end
+
+  test "no recipients, no job" do
+    assert :ok = Notifications.trigger("member.joined", %{recipients: [], data: %{title: "T"}})
+    refute_enqueued worker: TriggerKnock
+  end
+
+  test "the job triggers the workflow, keyed for idempotency" do
+    knock(%{{"POST", "/v1/workflows/member-joined/trigger"} => {200, %{"workflow_run_id" => "r"}}})
+
+    assert :ok =
+             perform_job(TriggerKnock, %{
+               key: "member.joined",
+               recipients: [%{id: "u"}],
+               actor: nil,
+               data: %{title: "T"}
+             })
+
+    assert_received {:knock, "POST", "/v1/workflows/member-joined/trigger", body,
+                     ["Bearer sk_test"], ["notification-" <> _]}
+
+    assert body == %{"recipients" => [%{"id" => "u"}], "data" => %{"title" => "T"}}
+  end
+
+  test "a workflow Knock does not know is cancelled" do
+    knock(%{})
+
+    assert {:cancel, _reason} =
+             perform_job(TriggerKnock, %{
+               key: "member.joined",
+               recipients: [%{id: "u"}],
+               data: %{title: "T"}
+             })
+  end
+
+  test "Knock failing is retried" do
+    knock(%{{"POST", "/v1/workflows/member-joined/trigger"} => {500, %{}}})
+
+    assert {:error, {:knock, 500, _body}} =
+             perform_job(TriggerKnock, %{
+               key: "member.joined",
+               recipients: [%{id: "u"}],
+               data: %{title: "T"}
+             })
+  end
+
+  test "the feed and the unread count come from Knock", %{user: user} do
+    entry = %{
+      "id" => "m1",
+      "data" => %{"title" => "T", "url" => "/x", "key" => "member.joined"},
+      "read_at" => nil,
+      "inserted_at" => "2026-01-02T03:04:05Z"
+    }
+
+    knock(%{
+      {"GET", "/v1/users/#{user.id}/feeds/feed-1"} =>
+        {200, %{"entries" => [entry], "meta" => %{"unread_count" => 3}}}
+    })
+
+    assert [
+             %{
+               id: "m1",
+               key: "member.joined",
+               title: "T",
+               url: "/x",
+               read_at: nil,
+               inserted_at: ~U[2026-01-02 03:04:05Z]
+             }
+           ] = Notifications.feed(user)
+
+    assert Notifications.unread_count(user) == 3
+  end
+
+  @tag :capture_log
+  test "Knock unreachable degrades", %{user: user} do
+    knock(%{})
+
+    assert Notifications.feed(user) == []
+    assert Notifications.unread_count(user) == 0
+
+    for {_key, channels} <- Notifications.preferences(user) do
+      assert channels == %{in_app: true, email: true}
+    end
+  end
+
+  test "marking read reaches the user's own message", %{user: user} do
+    knock(%{
+      {"GET", "/v1/messages/m1"} => {200, %{"id" => "m1", "recipient" => user.id}},
+      {"PUT", "/v1/messages/m1/read"} =>
+        {200,
+         %{
+           "id" => "m1",
+           "data" => %{},
+           "read_at" => "2026-01-02T03:04:05Z",
+           "inserted_at" => "2026-01-02T03:04:05Z"
+         }}
+    })
+
+    assert {:ok, %{id: "m1", read_at: ~U[2026-01-02 03:04:05Z]}} =
+             Notifications.mark_read(user, "m1")
+  end
+
+  test "marking read refuses someone else's message", %{user: user} do
+    knock(%{{"GET", "/v1/messages/m1"} => {200, %{"id" => "m1", "recipient" => "someone-else"}}})
+
+    assert Notifications.mark_read(user, "m1") == {:error, :not_found}
+    refute_received {:knock, "PUT", _path, _body, _authorization, _key}
+  end
+
+  test "preferences map workflows and channel types", %{user: user} do
+    path = "/v1/users/#{user.id}/preferences/default"
+
+    set = %{
+      "id" => "default",
+      "workflows" => %{
+        "member-invited" => %{"channel_types" => %{"email" => false}},
+        "payment-failed" => false
+      },
+      "channel_types" => %{"in_app_feed" => true}
+    }
+
+    knock(%{{"GET", path} => {200, set}, {"PUT", path} => {200, %{}}})
+
+    preferences = Notifications.preferences(user)
+    assert preferences["member.invited"] == %{in_app: true, email: false}
+    assert preferences["payment.failed"] == %{in_app: false, email: false}
+    assert preferences["member.joined"] == %{in_app: true, email: true}
+
+    assert :ok = Notifications.set_preference(user, "payment.failed", :email, false)
+
+    assert_received {:knock, "PUT", ^path, body, _authorization, _key}
+
+    assert body == %{
+             "__persistence_strategy__" => "merge",
+             "workflows" => %{"payment-failed" => %{"channel_types" => %{"email" => false}}}
+           }
+  end
+
+  test "Slack is the organization object's channel data" do
+    id = Ash.UUID.generate()
+    path = "/v1/objects/organizations/#{id}/channel_data/slack-1"
+
+    knock(%{{"PUT", path} => {200, %{}}})
+    assert Knock.connect_slack(id, @url) == :ok
+
+    assert_received {:knock, "PUT", ^path, body, _authorization, _key}
+
+    assert body == %{"data" => %{"connections" => [%{"incoming_webhook" => %{"url" => @url}}]}}
+
+    knock(%{{"GET", path} => {200, %{}}})
+    assert Knock.slack_connection(id) == %{last_error: nil}
+
+    knock(%{})
+    assert Knock.slack_connection(id) == nil
+    assert Knock.disconnect_slack(id) == :ok
+  end
+
+  # Knock as the tests see it: answers `{status, body}` by `{method, path}` (404 otherwise),
+  # and tells the test what it was sent.
+  defp knock(answers) do
+    test = self()
+
+    Req.Test.stub(Notifications, fn conn ->
+      send(
+        test,
+        {:knock, conn.method, conn.request_path, conn.body_params,
+         Plug.Conn.get_req_header(conn, "authorization"),
+         Plug.Conn.get_req_header(conn, "idempotency-key")}
+      )
+
+      {status, body} = Map.get(answers, {conn.method, conn.request_path}, {404, %{}})
+      conn |> Plug.Conn.put_status(status) |> Req.Test.json(body)
+    end)
+  end
+end

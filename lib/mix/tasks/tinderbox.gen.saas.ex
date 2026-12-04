@@ -12,8 +12,10 @@ defmodule Mix.Tasks.Tinderbox.Gen.Saas do
     `MFA_REQUIRED` to enforce it and `MFA_SSO=idp` to trust the SSO provider's MFA
     (`mix tinderbox.gen.mfa` adds it to a project generated without it),
   * Stripe subscriptions (Checkout, Billing Portal, webhooks, AshOban sync),
-  * an in-house notification platform (inbox, per-key channel rules, email)
-    behind an adapter facade shaped like Knock,
+  * an in-house notification platform (inbox, per-key channel rules, email, and a
+    Slack channel per organization through an incoming webhook) behind an adapter
+    facade shaped like Knock, with a Knock adapter (`NOTIFICATIONS_ADAPTER=knock`);
+    `mix tinderbox.gen.slack` brings a project generated before Slack up to date,
   * a themepack UI kit (`--themepack ember|slate|harbor`, see `mix tinderbox.gen.ui`),
     an admin section at `/admin`, FunWithFlags at `/admin/flags`,
   * AshJsonApi + OpenAPI, NATS JetStream events, Oban, Swoosh + Mailpit,

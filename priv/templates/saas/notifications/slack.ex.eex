@@ -1,0 +1,94 @@
+@moduledoc """
+Posting to Slack: the incoming-webhook URL check, the message text, and the request.
+
+The URL is a credential an organization's owner pasted, so the server never posts to
+anything but `https://hooks.slack.com`: `post/2` checks it every time, and redirects
+are not followed.
+"""
+
+@doc "Whether `url` is a Slack incoming-webhook URL."
+@spec webhook_url?(term()) :: boolean()
+def webhook_url?(url) when is_binary(url) do
+  match?(
+    {:ok,
+     %URI{
+       scheme: "https",
+       userinfo: nil,
+       host: "hooks.slack.com",
+       port: 443,
+       path: "/services/" <> _,
+       query: nil,
+       fragment: nil
+     }},
+    URI.new(url)
+  )
+end
+
+def webhook_url?(_other), do: false
+
+@doc "A notification as Slack mrkdwn: the title in bold, the body, a link. A relative `url` is made absolute with the endpoint's URL."
+@spec text(String.t(), String.t() | nil, String.t() | nil) :: String.t()
+def text(title, body, url) do
+  ["*#{escape(title)}*", escape(body), link(url)]
+  |> Enum.reject(&(&1 in [nil, ""]))
+  |> Enum.join("\n")
+end
+
+@doc """
+Posts `text` to the webhook, which has to be a Slack one (`webhook_url?/1`).
+`{:rejected, _}` is final (not a Slack webhook, webhook removed, channel
+archived): do not retry. `{:unavailable, _}` may pass.
+"""
+@spec post(String.t(), String.t()) :: :ok | {:error, {:rejected | :unavailable, String.t()}}
+def post(url, text) do
+  if webhook_url?(url),
+    do: request(url, text),
+    else: {:error, {:rejected, "not a Slack webhook URL"}}
+end
+
+defp request(url, text) do
+  settings = Application.get_env(<%= inspect(@app) %>, :notifications, [])
+
+  options =
+    Keyword.merge(
+      [
+        json: %{text: text},
+        retry: false,
+        redirect: false,
+        connect_options: [timeout: 2_000],
+        receive_timeout: 10_000
+      ],
+      Keyword.get(settings, :req_options, [])
+    )
+
+  case Req.post(url, options) do
+    {:ok, %{status: 200}} ->
+      :ok
+
+    {:ok, %{status: status, body: body}} when status in 400..499 and status != 429 ->
+      {:error, {:rejected, "#{status} #{reason(body)}"}}
+
+    {:ok, %{status: status}} ->
+      {:error, {:unavailable, "Slack answered #{status}"}}
+
+    {:error, exception} ->
+      {:error, {:unavailable, Exception.message(exception)}}
+  end
+end
+
+defp reason(body) when is_binary(body), do: String.slice(body, 0, 100)
+defp reason(body), do: inspect(body)
+
+defp escape(nil), do: nil
+
+defp escape(text) do
+  text
+  |> String.replace("&", "&amp;")
+  |> String.replace("<", "&lt;")
+  |> String.replace(">", "&gt;")
+end
+
+# `<`, `>` and `|` would end the link early and let the rest be read as mrkdwn.
+defp link(nil), do: nil
+defp link("/" <> _ = path), do: link(<%= inspect(@endpoint) %>.url() <> path)
+defp link(url), do: "<#{URI.encode(url, &(&1 not in ~c"<>| \n\t"))}|Open>"

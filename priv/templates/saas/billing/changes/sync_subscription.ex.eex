@@ -162,7 +162,7 @@ end
 
 defp subscription_updated(organization, subscription) do
   Notifications.trigger("subscription.updated", %{
-    recipients: <%= inspect(@accounts) %>.managers(organization.id),
+    recipients: [organization | <%= inspect(@accounts) %>.managers(organization.id)],
     data: %{
       title: "Subscription #{humanize(subscription.status)}",
       body: "#{plan_name(subscription)} is now #{humanize(subscription.status)} for #{organization.name}.",
@@ -173,7 +173,7 @@ end
 
 defp payment_failed(organization, subscription) do
   Notifications.trigger("payment.failed", %{
-    recipients: <%= inspect(@accounts) %>.managers(organization.id),
+    recipients: [organization | <%= inspect(@accounts) %>.managers(organization.id)],
     data: %{
       title: "A payment failed",
       body: "We could not charge the card for #{plan_name(subscription)} (#{organization.name}).",

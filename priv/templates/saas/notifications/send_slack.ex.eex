@@ -1,0 +1,56 @@
+@moduledoc """
+Posts one notification to an organization's Slack channel.
+
+Enqueued by `<%= inspect(@prefix) %>.Notifications.Adapters.Local`. The job carries the
+organization id, never the webhook URL: the worker reads the encrypted URL when it
+runs. Delivery is at least once (a retry after a lost answer can post twice). Slack
+refusing the message (the webhook was removed, the channel archived) cancels the job
+and shows on the organization's connection; Slack being unreachable is retried up to
+five times.
+"""
+
+use Oban.Worker, queue: :notifications, max_attempts: 5
+
+require Ash.Query
+
+alias <%= inspect(@prefix) %>.Notifications.Slack
+alias <%= inspect(@prefix) %>.Notifications.SlackWebhook
+
+@impl Oban.Worker
+def perform(%Oban.Job{args: %{"organization_id" => organization_id, "title" => title} = args}) do
+  webhook =
+    SlackWebhook
+    |> Ash.Query.filter(organization_id == ^organization_id)
+    |> Ash.read_one!(authorize?: false)
+
+  case webhook do
+    nil -> {:cancel, "the organization has no Slack webhook"}
+    webhook -> post(webhook, Slack.text(title, args["body"], args["url"]))
+  end
+end
+
+defp post(webhook, text) do
+  url = Ash.load!(webhook, :url, authorize?: false).url
+
+  case Slack.post(url, text) do
+    :ok ->
+      record(webhook, nil)
+
+    {:error, {:rejected, message}} ->
+      record(webhook, message)
+      {:cancel, message}
+
+    {:error, {:unavailable, message}} ->
+      {:error, message}
+  end
+end
+
+# One write when the state changes, none per message. The webhook may be gone by
+# now (disconnected while the message was on its way): that must not fail a job
+# whose message Slack already has.
+defp record(%{last_error: error}, error), do: :ok
+
+defp record(webhook, error) do
+  _ = Ash.update(webhook, %{last_error: error}, action: :record_error, authorize?: false)
+  :ok
+end
