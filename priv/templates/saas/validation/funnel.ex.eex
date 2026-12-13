@@ -4,7 +4,6 @@ week, against the thresholds in `<%= inspect(@prefix) %>.Concept.thresholds/0`.
 
 | Metric | Counted as |
 |---|---|
-| visitors | distinct visitor ids of `landing.viewed` events |
 | waitlist | rows of `<%= inspect(@prefix) %>.Waitlist.Signup` |
 | registered | users |
 | organizations | organizations |
@@ -26,7 +25,7 @@ alias <%= inspect(@prefix) %>.Concept
 alias <%= inspect(@prefix) %>.Repo
 alias <%= inspect(@prefix) %>.Waitlist.Signup
 
-@metrics [:visitors, :waitlist, :registered, :activated, :paying]
+@metrics [:waitlist, :registered, :activated, :paying]
 @paying ~w(active trialing)
 @weeks 8
 
@@ -39,7 +38,6 @@ alias <%= inspect(@prefix) %>.Waitlist.Signup
         since: DateTime.t() | nil,
         days_elapsed: non_neg_integer(),
         activation_event: String.t(),
-        visitors: non_neg_integer(),
         waitlist: non_neg_integer(),
         registered: non_neg_integer(),
         organizations: non_neg_integer(),
@@ -100,7 +98,6 @@ def summary(opts \\ []) do
   days_elapsed = if since, do: Date.diff(Date.utc_today(), DateTime.to_date(since)), else: 0
 
   counts = %{
-    visitors: visitors(),
     waitlist: Repo.aggregate(Signup, :count),
     registered: Repo.aggregate(User, :count),
     organizations: Repo.aggregate(Organization, :count),
@@ -124,14 +121,6 @@ def summary(opts \\ []) do
 end
 
 # -- totals ----------------------------------------------------------------------
-
-defp visitors do
-  Repo.one(
-    from e in Event,
-      where: e.name == "landing.viewed",
-      select: count(e.anonymous_id, :distinct)
-  )
-end
 
 defp activated(event) do
   Repo.one(from e in Event, where: e.name == ^event, select: activated_count(e))
@@ -173,8 +162,6 @@ defp to_datetime(%NaiveDateTime{} = time), do: DateTime.from_naive!(time, "Etc/U
 
 defp rates(counts) do
   %{
-    visit_to_waitlist: rate(counts.waitlist, counts.visitors),
-    visit_to_registered: rate(counts.registered, counts.visitors),
     registered_to_activated: rate(counts.activated, counts.registered),
     activated_to_paying: rate(counts.paying, counts.activated)
   }
@@ -206,13 +193,6 @@ defp weeks(activation_event) do
   stamp = user_timestamp()
 
   by_week = %{
-    visitors:
-      weekly(
-        from e in Event,
-          where: e.name == "landing.viewed" and e.occurred_at >= ^start,
-          group_by: week(e.occurred_at),
-          select: {week(e.occurred_at), count(e.anonymous_id, :distinct)}
-      ),
     waitlist:
       weekly(
         from s in Signup,

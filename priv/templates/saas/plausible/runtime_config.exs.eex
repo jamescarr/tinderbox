@@ -1,0 +1,5 @@
+# Visits to the public pages are counted by Plausible Analytics (assets/js/plausible.js)
+# for the site named here, as it is registered at plausible.io. Unset: nothing is counted.
+if System.get_env("PLAUSIBLE_DOMAIN") not in [nil, ""] do
+  config :<%= @app %>, :plausible_domain, System.get_env("PLAUSIBLE_DOMAIN")
+end

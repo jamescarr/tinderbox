@@ -1,0 +1,46 @@
+<Layouts.app flash={@flash} current_user={assigns[:current_user]}>
+  <div id="cookies-page" class="mx-auto max-w-3xl space-y-6">
+    <.page_header>
+      Cookies
+      <:subtitle>What this site keeps in your browser, and how visits are counted.</:subtitle>
+    </.page_header>
+
+    <.card id="cookies-set">
+      <:title>Cookies this site sets</:title>
+      <.description_list>
+        <:item label="_<%= @app %>_key">
+          Holds your sign-in and protects the forms you send. Your browser removes it when it closes.
+        </:item><%= if @remember_me? do %>
+        <:item label="remember_me">
+          Set only when you ask to be remembered at sign-in. It signs you in again for 30 days.
+        </:item><% end %>
+      </.description_list>
+      <p class="mt-4 text-sm text-base-content/70">
+        <%= if @remember_me? do %>Both exist<% else %>It exists<% end %> to keep you signed in. This site sets no advertising or tracking cookie.
+      </p>
+    </.card>
+
+    <.card id="theme-storage">
+      <:title>Your theme</:title>
+      <p class="text-sm">
+        When you pick the light or the dark theme, your browser keeps the choice in its local
+        storage as <code>phx:theme</code>. It is not a cookie and is not sent to us.
+      </p>
+    </.card>
+
+    <.card id="visit-counting">
+      <:title>Counting visits</:title>
+      <p :if={Layouts.plausible_domain()} class="text-sm">
+        Visits to the landing page, sign-in, registration and this page are
+        counted by Plausible Analytics. It sets no cookie and keeps nothing in your browser. It
+        receives the page's address, the page you came from, your browser's user agent and your
+        IP address, turns them into a count for the day, and does not keep the IP address. No
+        other page is counted.
+        <a href="https://plausible.io/data-policy" class="link" rel="noopener">
+          Plausible's data policy
+        </a>
+      </p>
+      <p :if={!Layouts.plausible_domain()} class="text-sm">Visits are not counted.</p>
+    </.card>
+  </div>
+</Layouts.app>

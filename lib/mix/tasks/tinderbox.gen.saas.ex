@@ -21,7 +21,9 @@ defmodule Mix.Tasks.Tinderbox.Gen.Saas do
   * AshJsonApi + OpenAPI, NATS JetStream events, Oban, Swoosh + Mailpit,
     `/health`, OpenTelemetry, PromEx, a release Dockerfile and GitHub Actions CI,
   * a landing page drawn from `concept.exs`, with a waitlist, first-party analytics
-    and the validation funnel at `/admin/validation`,
+    and the validation funnel at `/admin/validation`; visits are counted by Plausible
+    Analytics (`PLAUSIBLE_DOMAIN`) without a cookie, and `/cookies` says what the browser
+    keeps (`mix tinderbox.gen.plausible` brings an older project there),
   * the project's own generators: `mix <app>.gen.concept`, `.gen.resource`,
     `.gen.live` and `.gen.domain`,
   * Fly.io deployment files and a runbook (`--deploy fly`, the default; `--deploy

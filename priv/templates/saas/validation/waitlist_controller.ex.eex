@@ -9,10 +9,7 @@ use <%= inspect(@web) %>, :controller
 alias <%= inspect(@prefix) %>.Waitlist.Signup
 
 def create(conn, %{"signup" => params}) when is_map(params) do
-  params =
-    params
-    |> Map.take(~w(email source medium campaign referrer))
-    |> Map.put("anonymous_id", conn.assigns[:visitor_id])
+  params = Map.take(params, ~w(email source medium campaign referrer))
 
   case Ash.create(Signup, params, action: :join) do
     {:ok, signup} ->

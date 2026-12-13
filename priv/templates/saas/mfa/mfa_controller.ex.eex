@@ -50,7 +50,7 @@ end
 def complete_sign_in(conn, user, return_to, message) do
   case sign_in(conn, user) do
     {:ok, conn} -><%= if @analytics? do %>
-      <%= inspect(@prefix) %>.Analytics.track("user.signed_in", %{user: user, anonymous_id: conn.assigns[:visitor_id]})
+      <%= inspect(@prefix) %>.Analytics.track("user.signed_in", %{user: user})
 <% end %>
       conn |> put_flash(:info, message) |> redirect(to: return_to)
 

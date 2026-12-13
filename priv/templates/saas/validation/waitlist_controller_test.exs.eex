@@ -20,7 +20,7 @@ defmodule <%= inspect(@web) %>.WaitlistControllerTest do
       assert [signup] = signups()
       assert to_string(signup.email) == "lead@example.com"
       assert signup.source == "newsletter"
-      assert signup.anonymous_id
+      assert is_nil(signup.anonymous_id)
     end
 
     test "something that is not an email address is refused", %{conn: conn} do

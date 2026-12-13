@@ -30,7 +30,7 @@ defmodule Tinderbox.Gen.SaasGeneratorsTest do
       },
       %{name: "Task", attributes: "title:string:required project:belongs_to:Project"}
     ],
-    thresholds: %{within_days: 14, visitors: 100}
+    thresholds: %{within_days: 14, registered: 100}
   }
   """
 
@@ -565,7 +565,7 @@ defmodule Tinderbox.Gen.SaasGeneratorsTest do
 
       assert_has(
         concept,
-        "within_days: 14, visitors: 100, waitlist: nil, registered: nil, activated: nil, paying: nil"
+        "within_days: 14, waitlist: nil, registered: 100, activated: nil, paying: nil"
       )
 
       assert_has(concept, ~s|description: "", features: []|)

@@ -10,10 +10,9 @@ defmodule Tinderbox.Gen.Saas.Validation do
     `<App>.Concept`,
   * `<App>.Waitlist` and `<App>.Waitlist.Signup` (table `waitlist_signups`):
     anyone joins, an email joins once, admins read,
-  * `<App>Web.Plugs.Visitor` in the `:browser` pipeline: a random visitor id in
-    a cookie, the `anonymous_id` that counts distinct visitors,
-  * `<App>Web.PageController`, replacing Phoenix's stock one: every landing
-    page view is a `landing.viewed` event with its campaign parameters,
+  * `<App>Web.PageController`, replacing Phoenix's stock one: the landing page
+    with its campaign parameters (visits are counted by Plausible, without a
+    cookie: see `Tinderbox.Gen.Saas.Plausible`),
   * `POST /waitlist` (`<App>Web.WaitlistController`), the landing page's form,
   * `GET /admin/waitlist.csv` (`<App>Web.Admin.WaitlistController`) behind the
     `:admin_tools` pipeline `Tinderbox.Gen.Saas.Flags` creates; the pages,
@@ -54,7 +53,6 @@ defmodule Tinderbox.Gen.Saas.Validation do
         {Module.concat(analytics, "Funnel"), "saas/validation/funnel.ex.eex"},
         {waitlist, "saas/validation/waitlist.ex.eex"},
         {Module.concat(waitlist, "Signup"), "saas/validation/signup.ex.eex"},
-        {Module.concat([web, "Plugs", "Visitor"]), "saas/validation/visitor_plug.ex.eex"},
         {Module.concat(web, "WaitlistController"), "saas/validation/waitlist_controller.ex.eex"},
         {Module.concat([web, "Admin", "WaitlistController"]),
          "saas/admin/waitlist_controller.ex.eex"}
@@ -82,21 +80,15 @@ defmodule Tinderbox.Gen.Saas.Validation do
       igniter,
       Module.concat(assigns[:web], "PageController"),
       Gen.render_template("saas/validation/page_controller.ex.eex", assigns),
-      &(not String.contains?(&1, "Analytics"))
+      &(not String.contains?(&1, "Concept"))
     )
   end
 
   defp add_routes(igniter, assigns) do
     router = assigns[:router]
     web = assigns[:web]
-    visitor = inspect(Module.concat([web, "Plugs", "Visitor"]))
 
     igniter
-    |> Edits.unless_contains(router, "Plugs.Visitor", fn igniter ->
-      Igniter.Libs.Phoenix.append_to_pipeline(igniter, :browser, "plug #{visitor}",
-        router: router
-      )
-    end)
     |> Edits.unless_contains(router, "WaitlistController, :create", fn igniter ->
       Igniter.Libs.Phoenix.append_to_scope(
         igniter,

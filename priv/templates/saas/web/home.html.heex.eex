@@ -111,4 +111,8 @@
       </.card>
     </div>
   </section>
+
+  <footer class="mt-16 border-t border-base-300 pt-6 text-center text-sm text-base-content/60">
+    <.link id="cookies-link" href={~p"/cookies"} class="link link-hover">Cookies</.link>
+  </footer>
 </Layouts.app>

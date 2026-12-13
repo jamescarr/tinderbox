@@ -384,13 +384,14 @@ Ash packages the other stacks use, then adds:
   says what the stack does. The landing page's value propositions and pricing grids
   fit the count (one centered, two side by side, three or more in columns).
 * **Validation** — first-party analytics in Postgres: `<App>.Analytics.track/3` and
-  `change {<App>.Analytics.Changes.Track, event: …}` record named events (a landing
-  view with its `utm_*` and referrer, a waitlist sign-up, a sign-in, an organization,
-  every generated resource's `<name>.created`); a visitor cookie
-  (`<App>Web.Plugs.Visitor`) counts distinct visitors; the landing page's waitlist
+  `change {<App>.Analytics.Changes.Track, event: …}` record named events (a waitlist
+  sign-up, a sign-in, an organization, every generated resource's `<name>.created`);
+  visits are counted by Plausible Analytics without a cookie (`PLAUSIBLE_DOMAIN`, only
+  the public pages), and `/cookies` says what the browser keeps; `mix
+  tinderbox.gen.plausible` brings an older project there; the landing page's waitlist
   (`POST /waitlist`, one row per address) is listed at `/admin/waitlist` and exported
   at `/admin/waitlist.csv`. `/admin/validation` (`<App>.Analytics.Funnel`) shows
-  visitors → waitlist → registered → organizations → activated → paying, the
+  waitlist → registered → organizations → activated → paying, the
   conversion between them, the last eight weeks, and a verdict against the
   thresholds: on track, too early (day N of `within_days`), or below.
 * **The project's generators** — `tinderbox` leaves the project, so its generators
@@ -858,6 +859,25 @@ Beyond that, generated projects were run end to end against the emulators:
   message and a webhook Slack removed are covered by the generated tests against
   `Req.Test` stubs), and Knock itself: the adapter follows Knock's OpenAPI document and
   is proven against stubbed HTTP only; no Knock account was used.
+* **saas Plausible instead of a visitor cookie** — a project generated from this branch
+  (`plausible_new`) and one generated from the commit before, with `mix
+  tinderbox.gen.plausible` run in it (`plausible_old`; ports moved with
+  `.mise.local.toml` and a compose override for floci-gcp's 4588): `mise run check`
+  passed in both (format, warnings-as-errors compile, 106 tests, the three of the
+  generated `cookies_page_test.exs` among them). The task printed the notice and no
+  warning, deleted `lib/plausible_old_web/plugs/visitor.ex`, replaced the page
+  controller, the funnel, the validation page and three tests, and left the project
+  with the same code as the fresh one apart from formatting and the place of
+  `plausible_domain/0` in the layouts; running the task again (with the dependency
+  added back for the run) exited 1 with `already exists: this project counts visits
+  with Plausible`. Igniter moves some generated
+  tests to where their module name puts them (`validation_live_test.exs` is in
+  `test/<app>_web/admin/`, not `live/admin/`), and does not format a `.heex` file it
+  creates: the cookies page is written already formatted, with no line whose breaks
+  depend on the length of the app's name. **Not exercised:** the tracker in a browser
+  in a generated project; its two files are the ones Truebook runs, which were seen
+  sending pageviews to plausible.io from `/`, `/cookies`, `/sign-in` and `/register`
+  and nothing from other pages.
 
 Not exercised: the untrusted-config path of `mise trust`. mise on the machine these
 runs were made on never gated `.mise.toml` (a config with templates and hooks was

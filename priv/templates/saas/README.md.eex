@@ -147,7 +147,6 @@ centered, two sit side by side, three or more fill the columns.
 
 | Metric | Counted as |
 |---|---|
-| Visitors | distinct visitors (`<%= inspect(@web) %>.Plugs.Visitor`'s cookie) with a `landing.viewed` event |
 | Waitlist | addresses on the waitlist |
 | Registered | users |
 | Organizations | organizations |
@@ -155,8 +154,12 @@ centered, two sit side by side, three or more fill the columns.
 | Paying | active or trialing subscriptions |
 | Active (7 d) | distinct users who signed in in the last seven days |
 
+Visits are not counted here: Plausible Analytics counts them without a cookie, for
+the site in `PLAUSIBLE_DOMAIN` (unset: not counted) and only on the public pages
+listed in `assets/js/plausible.js`. `/cookies` says so to visitors.
+
 Each threshold is a minimum count (`nil` for none) to reach within `within_days`
-of the first visit. The verdict is *on track* when every threshold is met, *too
+of the first recorded event or registration. The verdict is *on track* when every threshold is met, *too
 early* while one is not and the days have not run out, and *below* after that.
 The page also shows the conversion between the steps and the last eight weeks.
 
@@ -167,7 +170,7 @@ To record a product event, call
 `<%= inspect(@prefix) %>.Analytics.track("thing.done", %{user: user, organization: organization})`,
 or put `change {<%= inspect(@prefix) %>.Analytics.Changes.Track, event: "thing.done"}` on the
 action (after commit; `require_atomic? false` on an update). Recorded already:
-`landing.viewed`, `waitlist.joined`, `user.signed_in`, `organization.created`, and
+`waitlist.joined`, `user.signed_in`, `organization.created`, and
 `<thing>.created` for every generated resource.
 
 <%= if Tinderbox.Gen.Saas.Deploy.target(@opts) == "fly" do %>## Deploying to Fly.io

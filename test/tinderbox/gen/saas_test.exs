@@ -97,7 +97,6 @@ defmodule Tinderbox.Gen.SaasTest do
           lib/test/analytics/changes/track.ex
           lib/test/waitlist.ex
           lib/test/waitlist/signup.ex
-          lib/test_web/plugs/visitor.ex
           lib/test_web/waitlist_controller.ex
           lib/test_web/admin/validation_live.ex
           lib/test_web/admin/waitlist_live.ex
@@ -662,7 +661,7 @@ defmodule Tinderbox.Gen.SaasTest do
       assert_has(concept, ~s|def name, do: "Test"|)
       assert_has(concept, "def cta, do: :register")
       assert_has(concept, ~s|def activation_event, do: "organization.created"|)
-      assert_has(concept, "within_days: 30, visitors: nil")
+      assert_has(concept, "within_days: 30, waitlist: nil")
     end
 
     test "the landing page and the browser tab are drawn from it", %{igniter: igniter} do
@@ -693,12 +692,13 @@ defmodule Tinderbox.Gen.SaasTest do
   end
 
   describe "validation" do
-    test "every visit gets a visitor id, the landing page counts it, the waitlist is routed",
+    test "no visit gets a cookie, the landing page links to /cookies, the waitlist is routed",
          %{igniter: igniter} do
       router = source(igniter, "lib/test_web/router.ex")
 
-      assert_has(router, "plug TestWeb.Plugs.Visitor")
-      assert order(router, "pipeline :browser") < order(router, "plug TestWeb.Plugs.Visitor")
+      refute_has(router, "Plugs.Visitor")
+      refute_creates(igniter, "lib/test_web/plugs/visitor.ex")
+      assert_has(router, ~s|get "/cookies", PageController, :cookies|)
       assert_has(router, ~s|post "/waitlist", WaitlistController, :create|)
       assert_has(router, ~s|live "/validation", Admin.ValidationLive|)
       assert_has(router, ~s|live "/waitlist", Admin.WaitlistLive|)
@@ -709,10 +709,45 @@ defmodule Tinderbox.Gen.SaasTest do
       assert csv_scope =~ plain(~s|"/waitlist.csv"|)
 
       page = source(igniter, "lib/test_web/controllers/page_controller.ex")
-      assert_has(page, ~s|Analytics.track(|)
-      assert_has(page, ~s|"landing.viewed"|)
+      refute_has(page, "landing.viewed")
+      assert_has(page, "def cookies(conn, _params)")
       assert_has(page, "render(conn, :home, concept: concept(), utm: utm, referrer: referrer")
       assert_has(page, "cta: Concept.cta()")
+    end
+
+    test "visits are counted by Plausible, off until the site is named", %{igniter: igniter} do
+      for path <- ~w(
+            assets/vendor/plausible.js
+            assets/js/plausible.js
+            lib/test_web/controllers/page_html/cookies.html.heex
+            test/test_web/cookies_page_test.exs
+          ) do
+        assert_creates(igniter, path)
+      end
+
+      assert source(igniter, "assets/js/app.js") =~ ~s|import "./plausible"|
+      assert source(igniter, "assets/js/plausible.js") =~ ~s|new Set(["/", "/cookies"|
+
+      assert source(igniter, "lib/test_web/components/layouts/root.html.heex") =~
+               ~s|<meta :if={plausible_domain()} name="plausible-domain"|
+
+      assert_has(
+        source(igniter, "lib/test_web/components/layouts.ex"),
+        "def plausible_domain, do: Application.get_env(:test, :plausible_domain)"
+      )
+
+      assert source(igniter, "lib/test_web/controllers/page_html/home.html.heex") =~
+               ~s|id="cookies-link"|
+
+      cookies = source(igniter, "lib/test_web/controllers/page_html/cookies.html.heex")
+      assert cookies =~ ~s|label="_test_key"|
+      assert cookies =~ ~s|label="remember_me"|
+
+      runtime = source(igniter, "config/runtime.exs")
+      assert runtime =~ ~s|System.get_env("PLAUSIBLE_DOMAIN")|
+      assert runtime =~ "config :test, :plausible_domain"
+
+      assert source(igniter, "fly.toml") =~ ~s|PLAUSIBLE_DOMAIN = "test.fly.dev"|
     end
 
     test "analytics and the waitlist are registered domains", %{igniter: igniter} do
