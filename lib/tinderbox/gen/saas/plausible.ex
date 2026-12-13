@@ -85,7 +85,11 @@ defmodule Tinderbox.Gen.Saas.Plausible do
   """
   @spec apply(Igniter.t(), Tinderbox.Gen.Saas.assigns()) :: Igniter.t()
   def apply(igniter, assigns) do
-    {igniter, remember_me?} = Edits.source_contains?(igniter, assigns[:user], "remember_me")
+    # The bare `remember_me` strategy sets no cookie: only a sign-in action that generates
+    # its token (`MaybeGenerateTokenChange` or `…Preparation`) does.
+    {igniter, remember_me?} =
+      Edits.source_contains?(igniter, assigns[:user], "MaybeGenerateToken")
+
     assigns = Keyword.put(assigns, :remember_me?, remember_me?)
 
     igniter
