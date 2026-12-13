@@ -133,15 +133,32 @@ defmodule Tinderbox.Gen.SaasPlausibleTest do
       for path <- @created, do: assert_creates(igniter, path)
     end
 
-    test "a project without remember-me gets a page that does not list it", %{old: old} do
-      plain_user = rewrite(old, @user, &String.replace(&1, "remember_me", "remembers"))
-
-      igniter = Igniter.compose_task(plain_user, Mix.Tasks.Tinderbox.Gen.Plausible, [])
-
-      page = source(igniter, @cookies)
+    test "a project that signs in with remember-me lists its cookie, one that does not does not",
+         %{old: old} do
+      without = Igniter.compose_task(old, Mix.Tasks.Tinderbox.Gen.Plausible, [])
+      page = source(without, @cookies)
       assert page =~ ~s|label="_test_key"|
       refute page =~ "remember_me"
       assert page =~ "It exists to keep you signed in"
+
+      wired =
+        rewrite(
+          old,
+          @user,
+          &String.replace(
+            &1,
+            "prepare(AshAuthentication.Strategy.Password.SignInPreparation)",
+            "prepare(AshAuthentication.Strategy.Password.SignInPreparation)\n" <>
+              "change({AshAuthentication.Strategy.RememberMe.MaybeGenerateTokenChange, strategy_name: :remember_me})"
+          )
+        )
+
+      assert source(wired, @user) =~ "MaybeGenerateTokenChange"
+
+      igniter = Igniter.compose_task(wired, Mix.Tasks.Tinderbox.Gen.Plausible, [])
+      page = source(igniter, @cookies)
+      assert page =~ ~s|label="remember_me"|
+      assert page =~ "Both exist to keep you signed in"
     end
   end
 

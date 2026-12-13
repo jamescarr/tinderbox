@@ -741,7 +741,8 @@ defmodule Tinderbox.Gen.SaasTest do
 
       cookies = source(igniter, "lib/test_web/controllers/page_html/cookies.html.heex")
       assert cookies =~ ~s|label="_test_key"|
-      assert cookies =~ ~s|label="remember_me"|
+      refute cookies =~ "remember_me"
+      assert cookies =~ "It exists to keep you signed in"
 
       runtime = source(igniter, "config/runtime.exs")
       assert runtime =~ ~s|System.get_env("PLAUSIBLE_DOMAIN")|
