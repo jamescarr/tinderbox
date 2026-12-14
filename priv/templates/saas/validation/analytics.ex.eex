@@ -11,8 +11,7 @@ or, from an Ash action, after its transaction commits:
 
     change {<%= inspect(@prefix) %>.Analytics.Changes.Track, event: "report.exported"}
 
-Recorded without being asked: `landing.viewed` (`<%= inspect(@web) %>.PageController`),
-`waitlist.joined`, `user.signed_in` (`<%= inspect(@web) %>.MfaController`),
+Recorded without being asked: `waitlist.joined`, `user.signed_in` (`<%= inspect(@web) %>.MfaController`),
 `organization.created`, and `<thing>.created` for every resource
 `mix <%= @app %>.gen.resource` generates.
 
@@ -31,8 +30,8 @@ end
 
 @typedoc """
 Who the event is about, every key optional: `:user` (a user struct), `:organization`
-(a struct) or `:organization_id`, and `:anonymous_id` (the visitor cookie,
-`<%= inspect(@web) %>.Plugs.Visitor`).
+(a struct) or `:organization_id`, and `:anonymous_id` (an id for someone not signed
+in; nothing sets it since visits are counted by Plausible).
 """
 @type subject :: %{
         optional(:user) => struct() | nil,

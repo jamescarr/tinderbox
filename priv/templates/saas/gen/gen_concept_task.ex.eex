@@ -33,7 +33,7 @@ if Code.ensure_loaded?(Igniter) do
     @value_prop_keys ~w(title body icon)a
     @plan_keys ~w(key name price description features)a
     @resource_keys ~w(name attributes nav icon)a
-    @metrics ~w(visitors waitlist registered activated paying)a
+    @metrics ~w(waitlist registered activated paying)a
     @threshold_keys [:within_days | @metrics]
     @camel ~r/\A[A-Z][A-Za-z0-9]*\z/
 

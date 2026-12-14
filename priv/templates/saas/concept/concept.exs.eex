@@ -62,7 +62,6 @@
   # for no threshold.
   thresholds: %{
     within_days: 30,
-    visitors: 500,
     waitlist: 50,
     registered: 25,
     activated: 10,

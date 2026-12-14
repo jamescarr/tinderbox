@@ -43,7 +43,7 @@ def activation_event, do: <%= @activation_event %>
 
 @doc """
 What `/admin/validation` holds the funnel to, `within_days` after the first
-visit: `visitors`, `waitlist`, `registered`, `activated` and `paying` are
+visit: `waitlist`, `registered`, `activated` and `paying` are
 minimum counts, `nil` for no threshold.
 """
 @spec thresholds() :: %{atom() => non_neg_integer() | nil}

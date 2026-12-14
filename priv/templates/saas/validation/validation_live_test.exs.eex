@@ -6,11 +6,10 @@ defmodule <%= inspect(@web) %>.Admin.ValidationLiveTest do
   import <%= inspect(@web) %>.LiveTestHelpers
 
   test "an admin sees the funnel and the verdict", %{conn: conn} do
-    event_fixture("landing.viewed", %{anonymous_id: "visitor-a"})
-
     {:ok, view, _html} = live(sign_in(conn, admin_fixture()), ~p"/admin/validation")
 
-    assert has_element?(view, "#funnel", "Visitors")
+    assert has_element?(view, "#funnel", "Waitlist")
+    refute has_element?(view, "#funnel", "Visitors")
     assert has_element?(view, "#funnel", "Paying")
     assert has_element?(view, "#verdict")
     assert has_element?(view, "#funnel-weeks")

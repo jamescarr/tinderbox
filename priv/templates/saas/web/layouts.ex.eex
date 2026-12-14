@@ -151,6 +151,10 @@ defp dev_routes?, do: Application.get_env(:<%= @app %>, :dev_routes, false)
 defp tab_default, do: <%= inspect(@prefix) %>.Concept.tagline()
 defp tab_suffix, do: " · " <> <%= inspect(@prefix) %>.Concept.name()
 
+@doc "The site visits are counted for at Plausible (`PLAUSIBLE_DOMAIN`), or `nil`: nothing is counted."
+@spec plausible_domain() :: String.t() | nil
+def plausible_domain, do: Application.get_env(:<%= @app %>, :plausible_domain)
+
 @doc """
 Shows the flash group with standard titles and content.
 

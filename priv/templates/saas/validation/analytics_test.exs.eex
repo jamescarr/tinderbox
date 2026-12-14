@@ -10,7 +10,6 @@ defmodule <%= inspect(@prefix) %>.AnalyticsTest do
 
   @no_thresholds %{
     within_days: 30,
-    visitors: nil,
     waitlist: nil,
     registered: nil,
     activated: nil,
@@ -47,37 +46,34 @@ defmodule <%= inspect(@prefix) %>.AnalyticsTest do
   end
 
   test "the funnel counts each step once" do
-    event_fixture("landing.viewed", %{anonymous_id: "visitor-a"})
-    event_fixture("landing.viewed", %{anonymous_id: "visitor-a"})
-    event_fixture("landing.viewed", %{anonymous_id: "visitor-b"})
     signup_fixture()
     user_fixture() |> organization_fixture()
 
     funnel =
       Funnel.summary(activation_event: "organization.created", thresholds: @no_thresholds)
 
-    assert funnel.visitors == 2
+    refute Map.has_key?(funnel, :visitors)
     assert funnel.waitlist == 1
     assert funnel.registered == 1
     assert funnel.organizations == 1
     assert funnel.activated == 1
     assert funnel.paying == 0
-    assert funnel.rates.visit_to_waitlist == 0.5
+    assert funnel.rates.registered_to_activated == 1.0
     assert funnel.rates.activated_to_paying == 0.0
     assert funnel.verdict == :no_thresholds
     assert length(funnel.weeks) == 8
-    assert List.last(funnel.weeks).visitors == 2
+    assert List.last(funnel.weeks).registered == 1
   end
 
   test "the verdict holds the counts to the thresholds, then to the deadline" do
-    event_fixture("landing.viewed", %{anonymous_id: "visitor-a"})
-    met = %{@no_thresholds | visitors: 1}
-    unmet = %{@no_thresholds | visitors: 2}
+    user_fixture()
+    met = %{@no_thresholds | registered: 1}
+    unmet = %{@no_thresholds | registered: 2}
 
-    assert %{verdict: :on_track, checks: %{visitors: :met, paying: :none}} =
+    assert %{verdict: :on_track, checks: %{registered: :met, paying: :none}} =
              Funnel.summary(thresholds: met)
 
-    assert %{verdict: :too_early, checks: %{visitors: :unmet}} =
+    assert %{verdict: :too_early, checks: %{registered: :unmet}} =
              Funnel.summary(thresholds: unmet)
 
     assert %{verdict: :below} = Funnel.summary(thresholds: %{unmet | within_days: 0})

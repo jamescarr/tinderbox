@@ -1,6 +1,6 @@
 @moduledoc """
-Admin: is the concept working? The funnel from `<%= inspect(@prefix) %>.Analytics.Funnel` (visitors,
-waitlist, registrations, organizations, activations, paying customers) against
+Admin: is the concept working? The funnel from `<%= inspect(@prefix) %>.Analytics.Funnel` (waitlist,
+registrations, organizations, activations, paying customers) against
 the thresholds in `concept.exs`, the conversion between the steps, and the
 last eight weeks.
 """
@@ -14,7 +14,6 @@ on_mount {<%= inspect(@web) %>.LiveUserAuth, :live_user_required}
 on_mount {<%= inspect(@web) %>.LiveAdmin, :require_admin}
 
 @labels [
-  visitors: "Visitors",
   waitlist: "Waitlist",
   registered: "Registered",
   activated: "Activated",
@@ -39,7 +38,6 @@ def render(assigns) do
 
       <div id="funnel">
         <.stat_grid>
-          <:stat label="Visitors" value={@funnel.visitors} hint={hint(@funnel, :visitors)} />
           <:stat label="Waitlist" value={@funnel.waitlist} hint={hint(@funnel, :waitlist)} />
           <:stat label="Registered" value={@funnel.registered} hint={hint(@funnel, :registered)} />
           <:stat label="Organizations" value={@funnel.organizations} hint="no threshold" />
@@ -56,8 +54,6 @@ def render(assigns) do
       <.card>
         <:title>Conversion</:title>
         <.description_list>
-          <:item label="Visitor → waitlist">{percent(@funnel.rates.visit_to_waitlist)}</:item>
-          <:item label="Visitor → registered">{percent(@funnel.rates.visit_to_registered)}</:item>
           <:item label="Registered → activated">
             {percent(@funnel.rates.registered_to_activated)}
           </:item>

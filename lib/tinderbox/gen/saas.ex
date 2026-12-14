@@ -29,6 +29,7 @@ defmodule Tinderbox.Gen.Saas do
   | `#{inspect(__MODULE__)}.Admin` | `/admin` (UI kit) and `/admin/flags` (FunWithFlags) |
   | `#{inspect(__MODULE__)}.Validation` | first-party analytics, the waitlist, `/admin/validation` (the funnel against the thresholds) and `/admin/waitlist` |
   | `#{inspect(__MODULE__)}.Mfa` | two-factor authentication (TOTP, or the SSO provider's MFA), `/settings/security`, `/admin/security` |
+  | `#{inspect(__MODULE__)}.Plausible` | visits counted by Plausible Analytics (no cookie), the `/cookies` page |
   | `#{inspect(__MODULE__)}.FileDrop` | opt-in (`--file-drop`, implied by `--integrations`): files dropped at `/drop`, sniffed, deduplicated, scanned (ClamAV) and handed to a handler |
   | `#{inspect(__MODULE__)}.Integrations` | opt-in (`--integrations`): connectors (files, webhooks, scheduled pulls), sources, the record inbox, `/integrations` |
   | `#{inspect(__MODULE__)}.Plaid` | opt-in (`--plaid`, brings `--integrations`): the Plaid connector, Link at `/integrations/plaid`, transaction sync, Plaid webhooks |
@@ -59,6 +60,7 @@ defmodule Tinderbox.Gen.Saas do
   alias Tinderbox.Gen.Saas.Notifications
   alias Tinderbox.Gen.Saas.Ops
   alias Tinderbox.Gen.Saas.Plaid
+  alias Tinderbox.Gen.Saas.Plausible
   alias Tinderbox.Gen.Saas.Validation
   alias Tinderbox.Gen.Saas.Web
   alias Tinderbox.Gen.Storage
@@ -110,6 +112,7 @@ defmodule Tinderbox.Gen.Saas do
     |> Admin.apply(assigns)
     |> Validation.apply(assigns)
     |> Mfa.apply(assigns)
+    |> Plausible.apply(assigns)
     # The opt-in blocks; integrations encrypt credentials with the vault Mfa made.
     |> apply_if(file_drop?(assigns[:opts]), &FileDrop.apply(&1, assigns))
     |> apply_if(integrations?(assigns[:opts]), &Integrations.apply(&1, assigns))

@@ -41,6 +41,8 @@ kill_signal = "SIGTERM"
   OAUTH_AUDIENCE = "https://<%= @app_dash %>.fly.dev/api"
   MFA_REQUIRED = "false"
   MFA_SSO = "local"
+  # The site visits are counted for, as registered at plausible.io.
+  PLAUSIBLE_DOMAIN = "<%= @app_dash %>.fly.dev"
   OTEL_SERVICE_NAME = "<%= @app %>"
 <%= if @opts[:file_drop] || @opts[:integrations] || @opts[:plaid] do %>  # The file drop's scanner. No ClamAV is deployed, so files are accepted unscanned:
   # run clamd (its own Fly app, say) and set clamav, with CLAMAV_HOST and CLAMAV_PORT.

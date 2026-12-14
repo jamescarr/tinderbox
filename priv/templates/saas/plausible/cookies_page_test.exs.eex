@@ -1,0 +1,46 @@
+defmodule <%= inspect(@web) %>.CookiesPageTest do
+  use <%= inspect(@web) %>.ConnCase, async: false
+
+  alias <%= inspect(@prefix) %>.Analytics.Event
+
+  setup do
+    on_exit(fn -> Application.delete_env(:<%= @app %>, :plausible_domain) end)
+  end
+
+  defp query(conn, selector) do
+    conn |> html_response(200) |> LazyHTML.from_document() |> LazyHTML.query(selector)
+  end
+
+  test "the landing page sets no visitor cookie, records no view, and links to /cookies",
+       %{conn: conn} do
+    conn = get(conn, ~p"/")
+
+    refute Map.has_key?(conn.resp_cookies, "_<%= @app %>_visitor")
+
+    assert Enum.empty?(
+             Enum.filter(Ash.read!(Event, authorize?: false), &(&1.name == "landing.viewed"))
+           )
+
+    assert Enum.count(query(conn, "#cookies-link[href='/cookies']")) == 1
+  end
+
+  test "/cookies says what is kept, and that nothing is counted while no site is set",
+       %{conn: conn} do
+    conn = get(conn, ~p"/cookies")
+
+    assert Enum.count(query(conn, "#cookies-set")) == 1
+    assert Enum.count(query(conn, "#theme-storage")) == 1
+    assert Enum.empty?(query(conn, "meta[name='plausible-domain']"))
+    refute query(conn, "#visit-counting") |> LazyHTML.text() =~ "Plausible"
+  end
+
+  test "with a Plausible site set, the page names it to the tracker and says how visits are counted",
+       %{conn: conn} do
+    Application.put_env(:<%= @app %>, :plausible_domain, "example.test")
+
+    conn = get(conn, ~p"/cookies")
+
+    assert Enum.count(query(conn, "meta[name='plausible-domain'][content='example.test']")) == 1
+    assert query(conn, "#visit-counting") |> LazyHTML.text() =~ "Plausible Analytics"
+  end
+end

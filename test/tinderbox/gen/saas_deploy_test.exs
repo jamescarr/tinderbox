@@ -44,7 +44,8 @@ defmodule Tinderbox.Gen.SaasDeployTest do
           {"S3_BUCKET", "test-storage"},
           {"AWS_ENDPOINT_URL", "https://fly.storage.tigris.dev"},
           {"SMTP_USERNAME", "resend"},
-          {"SSO_REDIRECT_URI", "https://test.fly.dev/auth"}
+          {"SSO_REDIRECT_URI", "https://test.fly.dev/auth"},
+          {"PLAUSIBLE_DOMAIN", "test.fly.dev"}
         ] do
       assert fly =~ ~s(#{name} = "#{value}")
       assert runtime =~ ~s("#{name}"), "config/runtime.exs does not read #{name}"

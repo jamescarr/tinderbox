@@ -44,7 +44,6 @@ defmodule Tinderbox.Gen.Saas.Concept do
 
   @thresholds [
     within_days: 30,
-    visitors: nil,
     waitlist: nil,
     registered: nil,
     activated: nil,
