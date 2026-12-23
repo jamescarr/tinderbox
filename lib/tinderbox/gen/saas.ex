@@ -55,6 +55,7 @@ defmodule Tinderbox.Gen.Saas do
   alias Tinderbox.Gen.Saas.FileDrop
   alias Tinderbox.Gen.Saas.Flags
   alias Tinderbox.Gen.Saas.Generators
+  alias Tinderbox.Gen.Saas.Handover
   alias Tinderbox.Gen.Saas.Integrations
   alias Tinderbox.Gen.Saas.Mfa
   alias Tinderbox.Gen.Saas.Notifications
@@ -117,6 +118,7 @@ defmodule Tinderbox.Gen.Saas do
     |> apply_if(file_drop?(assigns[:opts]), &FileDrop.apply(&1, assigns))
     |> apply_if(integrations?(assigns[:opts]), &Integrations.apply(&1, assigns))
     |> apply_if(plaid?(assigns[:opts]), &Plaid.apply(&1, assigns))
+    |> Handover.apply(assigns)
     |> Ops.apply(assigns)
     |> Generators.apply(assigns)
     |> Deploy.apply(assigns)

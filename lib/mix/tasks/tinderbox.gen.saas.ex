@@ -118,7 +118,7 @@ defmodule Mix.Tasks.Tinderbox.Gen.Saas do
           {:jose, "~> 1.11"},
           # The API's rate limiter (`<App>.RateLimit`); 7.4 added `:fix_window_per_key`.
           {:hammer, "~> 7.4"}
-        ] ++ Tinderbox.Gen.Saas.Mfa.deps()
+        ] ++ Tinderbox.Gen.Saas.Mfa.deps() ++ Tinderbox.Gen.Saas.Handover.deps()
     }
   end
 

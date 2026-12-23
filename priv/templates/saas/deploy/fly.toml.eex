@@ -8,6 +8,9 @@
 app = "<%= @app_dash %>"
 primary_region = "iad"
 kill_signal = "SIGTERM"
+# A stopping machine gives Oban 15 seconds for its running jobs, then drains its
+# sockets and requests. Fly's default of 5 seconds would kill it before that.
+kill_timeout = 60
 
 [build]
 
