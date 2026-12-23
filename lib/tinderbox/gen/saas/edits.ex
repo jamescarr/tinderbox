@@ -128,6 +128,39 @@ defmodule Tinderbox.Gen.Saas.Edits do
     end)
   end
 
+  @doc """
+  Moves the child that starts `module` in the application's `children = [...]`
+  list to immediately after the child that starts `anchor`. A no-op when it is
+  after it already, and a warning when the list or either child is not there.
+  """
+  @spec move_child_after(Igniter.t(), module(), module(), module()) :: Igniter.t()
+  def move_child_after(igniter, application, module, anchor) do
+    update_existing(igniter, application, fn zipper ->
+      with {:ok, body} <- Function.move_to_def(zipper, :start, 2),
+           {:ok, assignment} <-
+             Function.move_to_function_call_in_current_scope(body, :=, 2, &children?/1),
+           {:ok, list} <- Function.move_to_nth_argument(assignment, 1),
+           from when is_integer(from) <-
+             Igniter.Code.List.find_list_item_index(list, &starts?(&1, module)),
+           to when is_integer(to) <-
+             Igniter.Code.List.find_list_item_index(list, &starts?(&1, anchor)) do
+        if from > to do
+          {:ok, zipper}
+        else
+          {:ok, child} = Igniter.Code.List.move_to_list_item(list, &starts?(&1, module))
+          {:ok, list} = Igniter.Code.List.remove_index(list, from)
+          {:ok, item} = Igniter.Code.List.move_to_list_item(list, &starts?(&1, anchor))
+          {:ok, Zipper.insert_right(item, child.node)}
+        end
+      else
+        _ ->
+          {:warning,
+           "Could not move #{inspect(module)} after #{inspect(anchor)} in the children of " <>
+             "#{inspect(application)}. Move it by hand."}
+      end
+    end)
+  end
+
   defp children?(call) do
     match?(
       {:ok, %Zipper{node: {:children, _meta, context}}} when is_atom(context),
